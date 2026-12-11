@@ -8,9 +8,11 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/responsive.dart';
 import '../../core/theme.dart';
 import '../../services/firebase_share_service.dart';
+import '../../services/drive_share_flow.dart';
 
 class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key});
@@ -44,6 +46,16 @@ class _InboxScreenState extends State<InboxScreen> {
     setState(() => _downloading[messageId] = true);
 
     try {
+      if (message.containsKey('driveFileId')) {
+        final uri = privateDriveViewUri(message['driveFileId']);
+        if (uri == null ||
+            !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+          throw StateError('Could not open this file in Google Drive.');
+        }
+        await _shareService.markAsRead(messageId);
+        return;
+      }
+
       final url = message['downloadUrl'] as String;
       final fileName = message['fileName'] as String;
 
@@ -154,6 +166,7 @@ class _InboxScreenState extends State<InboxScreen> {
               final isRead = message['isRead'] as bool? ?? false;
               final isDownloading = _downloading[message['id']] ?? false;
               final timestamp = message['timestamp'] as Timestamp?;
+              final isPrivate = message.containsKey('driveFileId');
 
               return ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -190,6 +203,14 @@ class _InboxScreenState extends State<InboxScreen> {
                       style:
                           GoogleFonts.inter(color: appTextMuted, fontSize: 12),
                     ),
+                    if (isPrivate)
+                      Text(
+                        'Open in Drive with the Google account it was sent to',
+                        style: GoogleFonts.inter(
+                          color: appTextMuted,
+                          fontSize: 12,
+                        ),
+                      ),
                   ],
                 ),
                 trailing: Row(
@@ -205,7 +226,13 @@ class _InboxScreenState extends State<InboxScreen> {
                             ),
                           )
                         : IconButton(
-                            icon: const Icon(Icons.download, color: appAccent),
+                            tooltip: isPrivate
+                                ? 'Open in Google Drive'
+                                : 'Download',
+                            icon: Icon(
+                              isPrivate ? Icons.open_in_new : Icons.download,
+                              color: appAccent,
+                            ),
                             onPressed: () => _downloadAndOpen(message),
                           ),
                     IconButton(

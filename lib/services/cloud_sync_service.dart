@@ -11,6 +11,7 @@ import 'package:googleapis_auth/auth_io.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/app_user.dart';
 import '../models/scan_document.dart';
+import 'drive_share_flow.dart';
 
 class CloudSyncService {
   static const List<String> _driveScopes = [
@@ -266,36 +267,54 @@ class CloudSyncService {
     }
   }
 
-  Future<String?> uploadAndGetPublicLink(
-    String localFilePath,
-    String fileName,
-  ) async {
+  Future<void> sharePrivateDriveCopy({
+    required File file,
+    required String fileName,
+    required String recipientEmail,
+    required Future<void> Function(String fileId) publishInboxEntry,
+  }) async {
     final client = await _getAuthClient();
-    if (client == null) return null;
-    try {
-      final driveApi = drive.DriveApi(client);
-      final String folderId = await _getOrCreateAppFolder(driveApi);
-      final file = File(localFilePath);
-      if (!await file.exists()) return null;
-      final driveFile = drive.File()
-        ..name = fileName
-        ..parents = [folderId];
-      final media = drive.Media(file.openRead(), await file.length());
-      final createdFile =
-          await driveApi.files.create(driveFile, uploadMedia: media);
-      final fileId = createdFile.id;
-      if (fileId == null) return null;
-      final permission = drive.Permission()
-        ..type = 'anyone'
-        ..role = 'reader';
-      await driveApi.permissions.create(permission, fileId);
-      final retrievedFile = await driveApi.files
-          .get(fileId, $fields: 'webContentLink') as drive.File;
-      return retrievedFile.webContentLink;
-    } catch (e) {
-      debugPrint('Upload and get link failed: $e');
-      return null;
+    if (client == null) {
+      throw StateError('Sign in to Google Drive before sharing.');
     }
+    final driveApi = drive.DriveApi(client);
+    final size = await file.length();
+    await publishPrivateShare(
+      createCopy: () async {
+        // My Drive root avoids inheriting access from a shared backup folder.
+        final metadata = drive.File()
+          ..name = fileName
+          ..mimeType = 'application/pdf'
+          ..parents = ['root'];
+        final copy = await driveApi.files.create(
+          metadata,
+          uploadMedia: drive.Media(file.openRead(), size),
+          $fields: 'id',
+        );
+        final id = copy.id;
+        if (id == null) throw StateError('Drive did not return the copy ID.');
+        return id;
+      },
+      grantReader: (fileId) async {
+        final permission = drive.Permission()
+          ..type = 'user'
+          ..role = 'reader'
+          ..emailAddress = recipientEmail;
+        final grant = await driveApi.permissions.create(
+          permission,
+          fileId,
+          sendNotificationEmail: false,
+          $fields: 'id',
+        );
+        final id = grant.id;
+        if (id == null) throw StateError('Drive did not return the grant ID.');
+        return id;
+      },
+      publishInboxEntry: publishInboxEntry,
+      revokeReader: (fileId, grantId) =>
+          driveApi.permissions.delete(fileId, grantId),
+      deleteCopy: (fileId) => driveApi.files.delete(fileId),
+    );
   }
 
   Future<String> _getOrCreateAppFolder(drive.DriveApi driveApi) async {

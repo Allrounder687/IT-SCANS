@@ -27,6 +27,9 @@ class InboxProvider extends ChangeNotifier {
       for (final msg in messages) {
         if (msg['isRead'] == false) {
           count++;
+          // Private shares need Google sign-in in Drive, not an anonymous
+          // HTTP request. Keep them unread until opened from the inbox.
+          if (msg.containsKey('driveFileId')) continue;
           final messageId = msg['id'] as String?;
           if (messageId != null && !_processingMessageIds.contains(messageId)) {
             _processingMessageIds.add(messageId);
