@@ -12,7 +12,7 @@ class FirebaseShareService {
 
   bool get _isFirebaseInitialized => Firebase.apps.isNotEmpty;
 
-  /// Uploads a PDF to the user's Google Drive, gets a public link, and creates a notification document in the recipient's inbox.
+  /// Shares a fresh Drive copy with one recipient and adds an inbox entry.
   Future<void> shareDocument(
     String pdfPath,
     String originalName,
@@ -22,52 +22,46 @@ class FirebaseShareService {
       throw Exception('Firebase is not initialized.');
     }
 
-    final firebaseUser = _auth.currentUser;
-    final syncUser = _syncService.currentUser;
-    final userEmail = firebaseUser?.email ?? syncUser?.email;
+    final user = _auth.currentUser;
+    final senderEmail = user?.email;
+    if (senderEmail == null || user?.emailVerified != true) {
+      throw StateError('Sign in with a verified Google account to share.');
+    }
 
-    if (userEmail == null) {
-      throw Exception('Must be logged in to share.');
+    final recipient = recipientEmail.trim().toLowerCase();
+    if (!RegExp(r'^[^@\s/]+@[^@\s/]+\.[^@\s/]+$').hasMatch(recipient) ||
+        recipient.length > 254) {
+      throw const FormatException('Enter a valid recipient email address.');
     }
 
     final file = File(pdfPath);
     if (!await file.exists()) {
-      throw Exception('File does not exist.');
+      throw StateError('File does not exist.');
     }
 
-    // 1. Upload to Google Drive and get public link
-    final uniqueId = DateTime.now().millisecondsSinceEpoch.toString();
-    final downloadUrl = await _syncService.uploadAndGetPublicLink(
-      pdfPath,
-      '${originalName}_$uniqueId.pdf',
+    final fileSize = await file.length();
+    final entry = _firestore
+        .collection('users')
+        .doc(recipient)
+        .collection('inbox')
+        .doc();
+    final baseName = originalName.replaceFirst(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '',
     );
-
-    if (downloadUrl == null) {
-      throw Exception(
-        'Failed to upload to Google Drive. Check your connection or permissions.',
-      );
-    }
-
-    // 2. Create Inbox Document in Firestore
-    try {
-      final recipientEmailLower = recipientEmail.toLowerCase().trim();
-      await _firestore
-          .collection('users')
-          .doc(recipientEmailLower)
-          .collection('inbox')
-          .doc(uniqueId)
-          .set({
-        'senderEmail': userEmail,
+    await _syncService.sharePrivateDriveCopy(
+      file: file,
+      fileName: '${baseName}_${entry.id}.pdf',
+      recipientEmail: recipient,
+      publishInboxEntry: (fileId) => entry.set({
+        'senderEmail': senderEmail,
         'fileName': originalName,
-        'downloadUrl': downloadUrl,
+        'driveFileId': fileId,
         'timestamp': FieldValue.serverTimestamp(),
-        'fileSize': await file.length(),
+        'fileSize': fileSize,
         'isRead': false,
-      });
-    } catch (e) {
-      debugPrint('Firestore write failed: $e');
-      throw Exception('Cloud Database Error: $e');
-    }
+      }),
+    );
   }
 
   /// Returns a real-time stream of documents shared with the current user.
@@ -115,7 +109,7 @@ class FirebaseShareService {
     }
   }
 
-  /// Deletes an inbox message (does not delete the underlying storage file to prevent affecting others if shared multiple times).
+  /// Removes the inbox entry. Only the sender controls the Drive copy.
   Future<void> deleteMessage(String messageId) async {
     if (!_isFirebaseInitialized) return;
 
