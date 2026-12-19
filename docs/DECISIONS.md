@@ -126,6 +126,8 @@ counter across reinstalls.
 **Why:** Avoids building/maintaining a backend before the core product is
 validated. The only thing that *needs* to survive a reinstall is the free-
 scan counter (to prevent trivial cap-reset abuse) — everything else is fine
-staying on-device for v1.
+staying on-device for v1. Later phases added opt-in Google Drive backup and
+Firebase-backed sharing; the earlier no-sync scope is historical, not the
+current feature set.
 **Reversible?** Yes — cloud sync can be added later as an opt-in without
 changing the local-first data model, just adding a sync layer on top.
