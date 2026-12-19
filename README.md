@@ -1,125 +1,171 @@
+# IT SCANS
 
+<p align="center">
+  <strong>Scan. Refine. Save. Share.</strong><br />
+  A thoughtfully designed document scanner for turning paper into clean, searchable, shareable digital files.
+</p>
 
-## Portfolio
+<p align="center">
+  <a href="https://github.com/Allrounder687/IT-SCANS"><img src="https://img.shields.io/badge/platform-Android%20%7C%20iOS-20232A?style=for-the-badge&logo=flutter&logoColor=55C5F8" alt="Platforms: Android and iOS" /></a>
+  <img src="https://img.shields.io/badge/Flutter-Dart-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Built with Flutter and Dart" />
+  <img src="https://img.shields.io/badge/version-1.0.8%2B8-FFB020?style=for-the-badge" alt="Version 1.0.8 build 8" />
+  <img src="https://img.shields.io/badge/license-see%20repository-555?style=for-the-badge" alt="License information in repository" />
+</p>
 
-Explore FaiXal's other software projects and product work:
+---
 
-## Premium Features
-- **Flexible Monetization**: Offers 400 free scans before the app's configured monetization options to support the dev team.
-- **Contextual Auto-Naming**: Uses offline ML Kit Text Recognition to read the first page of a scan and automatically names the document based on its content (e.g. "Invoice 2023").
-- **Private Cloud Sync**: Securely backs up documents to the user's dedicated `IT SCANS` folder in Google Drive; Firebase supports inbox sharing.
-- **Smart Deduplication**: Restores files with surgical precision by anchoring cloud IDs to local SQLite IDs, renaming conflicts instead of duplicating them.
-- **Immersive UI**: Features a custom Fanned Stack layout, dynamic time-aware greetings, and UI elements that hide on scroll for maximum reading space.
+## ✦ About
 
-## Current status
+**IT SCANS** is a clean, low-friction document scanning app built with **Flutter**. It helps you digitize everyday paperwork—receipts, forms, notes, and other documents—then keep the results organized and ready to export.
 
-See `docs/STATE.md` — this is the living source of truth for what phase the
-project is in and what's done vs. in progress.
+The experience follows one simple principle: **zero cognitive load**. The app keeps the next useful action obvious, avoids unnecessary interface clutter, and lets the document stay at the center of attention.
 
-## iOS (Jailbroken Devices)
+## ✨ Highlights
 
-We use a fully automated GitHub Actions pipeline to build an **unsigned `.ipa`** suitable for sideloading on jailbroken iOS devices (e.g., via Filza, TrollStore, or AppSync). 
-Because the build is unsigned, it bypasses the need for an Apple Developer Account.
+| Feature | What it does |
+| --- | --- |
+| **Document capture** | Uses the platform's document-scanning experience for edge detection, cropping, and image enhancement. |
+| **PDF export** | Save scanned pages as PDF files and share them through the device share sheet. |
+| **Smart document naming** | On-device text recognition can identify document content and suggest a useful filename. |
+| **Scan filters** | Choose color, grayscale, or black-and-white output during review. |
+| **Google Drive backup** | Back up app-managed documents to a dedicated **IT SCANS** folder in your Drive. |
+| **Document sharing** | Share documents with a specified recipient through the Firebase-powered inbox flow and recipient-specific Drive access. |
+| **Smart restore** | Uses stable document IDs to avoid creating duplicate records when restoring backups. |
+| **Thoughtful interface** | A distinctive fanned document stack, focused scan action, subtle motion, and a graphite-and-amber visual identity. |
 
-To download the latest build:
-1. Go to the **Actions** tab on this repository.
-2. Select the latest successful run of the **Build Unsigned iOS IPA** workflow.
-3. Scroll down to the **Artifacts** section and download the `IT-SCANS-Unsigned-IPA`.
-4. Transfer the zip to your device, extract it, and install the `.ipa` using your preferred jailbreak utility.
+## 🎨 Interface & visual identity
 
-## Prerequisites
+IT SCANS uses a restrained visual language inspired by paper, scanning hardware, and precision tools.
 
-- Flutter SDK (stable channel) — [install guide](https://docs.flutter.dev/get-started/install)
-- Android Studio or VS Code with the Flutter/Dart extensions
-- An Android device or emulator running API 24+
-- `adb` available on your PATH (ships with Android SDK platform-tools)
+- **Graphite canvas** keeps the app calm and reduces visual noise.
+- **Scanner amber** highlights the primary action and signature scan-beam moments.
+- **Fanned document stack** gives the home screen depth while keeping recent scans easy to recognize.
+- **Focused screens** keep capture, review, and export steps clear and uncluttered.
+- **Space Grotesk + Inter** provide expressive headings and readable supporting text.
 
-Verify your setup:
+| Design token | Value | Role |
+| --- | --- | --- |
+| Graphite | `#121214` | Main app background |
+| Surface | `#1B1C1F` | Cards and sheets |
+| Divider | `#2A2B2F` | Borders and separators |
+| Scanner amber | `#FFB020` | Primary action and scan beam |
+| Paper | `#F5F4F0` | Document preview surfaces |
+| Muted text | `#8B8D93` | Secondary information |
+
+> The complete design specification lives in [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
+
+## 🧰 Built with
+
+- **Flutter & Dart** — cross-platform application UI and app logic
+- **ML Kit Text Recognition** — on-device OCR for contextual naming
+- **SQLite (sqflite)** — local document metadata and persistence
+- **Provider** — application state management
+- **Google Drive API** — user-controlled document backup and sharing
+- **Firebase Authentication & Cloud Firestore** — inbox and sharing metadata
+- **PDF package** — PDF generation and export
+
+## 🚀 Get started
+
+### Requirements
+
+- Flutter SDK (stable channel; Dart SDK `>=3.3.0 <4.0.0`)
+- Android Studio or VS Code with Flutter and Dart extensions
+- Android device or emulator (minimum Android API 24)
+- Android SDK Platform Tools with `adb` on your PATH
+
+Check your local toolchain:
 
 ```bash
 flutter doctor -v
 ```
 
-Fix anything it flags before proceeding — especially Android toolchain and
-license acceptance issues.
+### Install and run
 
-## Getting started
+Clone the repository and install dependencies:
 
-**First time only** — this repo is Dart source + config; the platform
-folders aren't generated yet:
+```bash
+git clone https://github.com/Allrounder687/IT-SCANS.git
+cd IT-SCANS
+flutter pub get
+```
+
+If platform folders have not yet been generated in your checkout, create them using the project configuration:
 
 ```bash
 flutter create --org com.syeds --project-name itscans .
-flutter pub get
-./scripts/generate-icons.sh   # materializes assets/icon/ into android/app/src/main/res/
 ```
 
-Then, day to day:
+Generate launcher icons, then run the app:
 
 ```bash
-flutter pub get
+./scripts/generate-icons.sh
 flutter run
 ```
 
-## Running on a real device
+### Run on a device
 
-### USB
+**USB**
 
 ```bash
-adb devices          # confirm the device shows up as "device", not "unauthorized"
+adb devices
 flutter run
 ```
 
-### Wireless (no cable needed after initial pairing)
-
-See `scripts/adb-wireless.sh` — one command handles pairing and connecting.
-Full explanation in `.claude/skills/adb-debugging/SKILL.md` if anything
-doesn't "just work."
+**Wireless ADB**
 
 ```bash
 ./scripts/adb-wireless.sh
 ```
 
-## Common tasks
+## 🛠️ Developer commands
 
 | Task | Command |
-|---|---|
-| Run in debug | `flutter run` |
+| --- | --- |
+| Install dependencies | `flutter pub get` |
+| Run the app | `flutter run` |
 | Run tests | `./scripts/run-tests.sh` |
-| Analyze / lint | `flutter analyze` |
-| Format | `dart format .` |
+| Static analysis | `flutter analyze` |
+| Format Dart code | `dart format .` |
 | Build release APK | `./scripts/build-release.sh` |
 | Connect wireless ADB | `./scripts/adb-wireless.sh` |
 
-## Project structure
+## 📦 iOS build artifact
 
-See `docs/ARCHITECTURE.md` for the full layout and layering rules.
+This repository includes a GitHub Actions workflow for producing an **unsigned iOS IPA** intended for supported sideloading workflows. It is not an App Store-ready signed release.
 
-## Design
+To retrieve an artifact:
 
-See `docs/DESIGN_SYSTEM.md` for color/type tokens and screen-specific rules —
-implementations should match this exactly.
+1. Open the repository's **Actions** tab.
+2. Select a successful **Build Unsigned iOS IPA** workflow run.
+3. Find the `IT-SCANS-Unsigned-IPA` artifact and download it.
+4. Extract the archive and use a compatible sideloading method on your device.
 
-## Documentation map
+## 🗂️ Project guide
 
-```
-CLAUDE.md               agent steering doc — read this first if you're an AI
-docs/STATE.md           current phase, what's done, known issues
-docs/PRODUCT.md         what this app is, target user, monetization, roadmap
-docs/ARCHITECTURE.md    layering rules, directory layout, secrets handling
-docs/DESIGN_SYSTEM.md   colors, type, screen-specific design rules
-docs/DECISIONS.md       why non-obvious technical choices were made
-.claude/skills/         step-by-step procedures (testing, release, ADB, etc.)
-CHANGELOG.md            what shipped, in Keep a Changelog format
-```
+| File | Purpose |
+| --- | --- |
+| [docs/STATE.md](docs/STATE.md) | Current project phase, progress, and known issues |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | Product goals, audience, and roadmap |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Code structure, architecture, and security notes |
+| [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) | UI tokens, typography, and interaction principles |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Key technical decisions and their rationale |
+| [CHANGELOG.md](CHANGELOG.md) | Release and change history |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines |
 
-## Contributing
+## 🧭 Project status
 
-See `CONTRIBUTING.md`.
+IT SCANS is actively being developed. Features and release readiness may change; check [docs/STATE.md](docs/STATE.md) for the latest project status and outstanding work.
 
-## Portfolio
+## 👨‍💻 Developer
 
-Explore FaiXal's other software projects and product work:
+Created by **FaiXal**.
 
-- [Developer portfolio](https://allrounder687.github.io)
-- [GitHub profile](https://github.com/Allrounder687)
+- Portfolio: [allrounder687.github.io](https://allrounder687.github.io)
+- GitHub: [@Allrounder687](https://github.com/Allrounder687)
+
+---
+
+<p align="center">
+  <strong>IT SCANS</strong><br />
+  <sub>Less paperwork. More done.</sub>
+</p>
