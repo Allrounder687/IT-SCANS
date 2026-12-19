@@ -51,9 +51,21 @@ lib/
 
 ## State management
 
-Not yet chosen — see `docs/DECISIONS.md` once decided (Provider is the
-default assumption for a project this size; escalate to Riverpod only if
-provider-tree complexity actually becomes a problem).
+The app uses `package:provider` for its state layer. This decision is recorded
+in `docs/DECISIONS.md`. Screens depend on providers; providers depend on
+services. Do not introduce a second state-management framework without an
+architecture decision.
+
+## Cloud data and privacy
+
+Google Drive backup uses the user's Drive account and the `drive.file` scope;
+it stores app-managed files in a visible `IT SCANS` folder, not the hidden
+`appDataFolder`. Sharing grants reader access to the specified recipient
+rather than enabling anonymous `anyone` links. Firebase Authentication and
+Firestore are used for inbox delivery metadata. Firestore rules must be
+reviewed and deployed with the app; client-side checks are not a security
+boundary. Never log access tokens, OAuth credentials, document contents, or
+personal identifiers.
 
 ## Secrets
 
