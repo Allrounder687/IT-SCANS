@@ -7,6 +7,14 @@ made — not batched later.
 
 ## [Unreleased]
 
+### Security
+- Removed a hard-coded desktop OAuth client secret from distributed app source. Rotate the previously exposed secret in Google Cloud Console; removing it from source does not revoke it.
+- Changed Drive document sharing from anonymous public links to recipient-specific reader permissions.
+
+### Documentation
+- Aligned the documented free scan allowance with the implemented 400-scan constant.
+- Clarified that backup uses a visible `IT SCANS` Drive folder and that Provider is the selected state-management library.
+
 ## [1.0.6] - 2026-11-27
 
 ### Changed
