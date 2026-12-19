@@ -25,8 +25,8 @@ or subscription wall in the way.
 ## Non-goals for v1
 
 - No accounts/login.
-- No cloud sync or backend beyond the scan counter.
-- No OCR.
+- No cloud sync for v1 (later phases add opt-in Google Drive backup and Firebase-powered sharing).
+- OCR is performed on-device for document naming and search; no server-side OCR service is used.
 - No iOS build (Android first; the scanner plugin supports both, so iOS is a
   smaller lift later, but out of scope until Android ships and validates).
 
