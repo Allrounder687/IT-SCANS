@@ -12,7 +12,7 @@ class FirebaseShareService {
 
   bool get _isFirebaseInitialized => Firebase.apps.isNotEmpty;
 
-  /// Uploads a PDF to the user's Google Drive, gets a public link, and creates a notification document in the recipient's inbox.
+  /// Uploads a PDF to the sender's Google Drive, grants read access only to the recipient, and creates an inbox notification.
   Future<void> shareDocument(
     String pdfPath,
     String originalName,
@@ -35,11 +35,12 @@ class FirebaseShareService {
       throw Exception('File does not exist.');
     }
 
-    // 1. Upload to Google Drive and get public link
+    // 1. Upload to Google Drive and grant recipient-only read access
     final uniqueId = DateTime.now().millisecondsSinceEpoch.toString();
-    final downloadUrl = await _syncService.uploadAndGetPublicLink(
+    final downloadUrl = await _syncService.uploadAndGetSharedLink(
       pdfPath,
       '${originalName}_$uniqueId.pdf',
+      recipientEmailLower,
     );
 
     if (downloadUrl == null) {
