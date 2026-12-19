@@ -7,7 +7,7 @@ Explore FaiXal's other software projects and product work:
 ## Premium Features
 - **Flexible Monetization**: Offers 400 free scans before the app's configured monetization options to support the dev team.
 - **Contextual Auto-Naming**: Uses offline ML Kit Text Recognition to read the first page of a scan and automatically names the document based on its content (e.g. "Invoice 2023").
-- **Private Cloud Sync**: Securely backs up documents to the user's dedicated `IT SCANS` folder in the user's Google Drive (not the hidden `appDataFolder`) (Google Drive and Firebase are used for opt-in sync and sharing).
+- **Private Cloud Sync**: Securely backs up documents to the user's dedicated `IT SCANS` folder in Google Drive; Firebase supports inbox sharing.
 - **Smart Deduplication**: Restores files with surgical precision by anchoring cloud IDs to local SQLite IDs, renaming conflicts instead of duplicating them.
 - **Immersive UI**: Features a custom Fanned Stack layout, dynamic time-aware greetings, and UI elements that hide on scroll for maximum reading space.
 
