@@ -174,6 +174,7 @@ class CloudSyncService {
       return _currentUser;
     } catch (e) {
       debugPrint('Desktop OAuth failed: $e');
+      _lastError = 'Desktop sign-in failed. Check OAuth client configuration.';
       return null;
     }
   }
@@ -200,6 +201,7 @@ class CloudSyncService {
       debugPrint('Firebase auth successful! UID: ${userCred.user?.uid}');
     } catch (e) {
       debugPrint('Firebase auth failed: $e');
+      rethrow;
     }
   }
 
