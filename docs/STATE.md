@@ -4,7 +4,7 @@
 > This is the single source of truth for "where are we right now" —
 > an agent should be able to read only this file and know what to do next.
 
-**Last updated:** 2026-11-27
+**Last updated:** 2026-12-19
 **Current phase:** 8 — Polish & Store Release
 
 ## Phase map
@@ -22,18 +22,22 @@
 ## What's done
 
 - Massive UI/UX overhaul successfully completed. The app now features a "Zero Cognitive Load" aesthetic.
-- Google Drive Backup & Restore fully implemented and battle-tested for deduplication.
+- Google Drive backup/restore and ID-based deduplication are implemented; release validation remains outstanding.
 - On-device Machine Learning (Google ML Kit) integrated for offline OCR contextual auto-naming.
 - Monetization fully implemented with a 3-Tier Freemium pivot (Ad-Supported, Consumables, and Subscriptions) + Custom Promo Codes.
 
 ## What's in progress
 
 - Finalizing tests and preparing the app bundle for the Google Play Store submission.
+- Reviewing Firebase Firestore rules, Drive permissions, purchase validation, and release credential rotation before store submission.
 
 ## Known issues / open questions
 
 - App size has increased slightly due to the bundled ML Kit text recognition models.
 - Minimum Android SDK was bumped to API 24 (Android 7) and compileSdk to API 36 to support the latest ML models.
+- A desktop OAuth client secret was present in tracked source. It has been removed on this branch, but must be revoked/rotated in Google Cloud Console.
+- Firestore security rules were not found at the repository root during this review; verify deployed rules and add a version-controlled rules file before launch.
+- Google Drive backup uses the `drive.file` scope and a visible `IT SCANS` folder; older docs incorrectly described hidden `appDataFolder` storage.
 
 ## How to update this file
 
