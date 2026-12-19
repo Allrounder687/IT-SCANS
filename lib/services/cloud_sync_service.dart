@@ -24,7 +24,6 @@ class CloudSyncService {
       '.apps.googleusercontent.com';
   static const _desktopClientId =
       '133389928359-0ojsajpfffobdvll4nuktg6756ued430.apps.googleusercontent.com';
-  static const _desktopClientSecret = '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';
 
   final _currentUserController = StreamController<AppUser?>.broadcast();
   AppUser? _currentUser;
@@ -152,7 +151,8 @@ class CloudSyncService {
 
   Future<AppUser?> _signInDesktop() async {
     try {
-      final clientId = ClientId(_desktopClientId, _desktopClientSecret);
+      // Do not embed OAuth client secrets in distributed desktop applications.
+      final clientId = ClientId(_desktopClientId);
       final scopes = [drive.DriveApi.driveFileScope, 'email', 'profile'];
 
       _desktopAuthClient =
@@ -266,9 +266,10 @@ class CloudSyncService {
     }
   }
 
-  Future<String?> uploadAndGetPublicLink(
+  Future<String?> uploadAndGetSharedLink(
     String localFilePath,
     String fileName,
+    String recipientEmail,
   ) async {
     final client = await _getAuthClient();
     if (client == null) return null;
@@ -286,14 +287,15 @@ class CloudSyncService {
       final fileId = createdFile.id;
       if (fileId == null) return null;
       final permission = drive.Permission()
-        ..type = 'anyone'
-        ..role = 'reader';
+        ..type = 'user'
+        ..role = 'reader'
+        ..emailAddress = recipientEmail.trim();
       await driveApi.permissions.create(permission, fileId);
       final retrievedFile = await driveApi.files
           .get(fileId, $fields: 'webContentLink') as drive.File;
       return retrievedFile.webContentLink;
     } catch (e) {
-      debugPrint('Upload and get link failed: $e');
+      debugPrint('Upload and grant recipient access failed: $e');
       return null;
     }
   }
