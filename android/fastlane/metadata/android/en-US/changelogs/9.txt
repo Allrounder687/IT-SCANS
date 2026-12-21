@@ -1,0 +1,3 @@
+v1.0.9+9:
+• Aligned iOS/Android OAuth client config with Firebase project it-scans-d9671
+• Enabled Google Drive API and updated google-services.json

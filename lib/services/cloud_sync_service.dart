@@ -18,7 +18,8 @@ class CloudSyncService {
   ];
 
   static const _iosClientId =
-      '133389928359-pqm3l00qprqqej2oqjc0vcp5tobbm7dj.apps.googleusercontent.com';
+      '927960766101-9k23222q1te4fqmo8er9rao164eb7ti9'
+      '.apps.googleusercontent.com';
   static const _webClientId =
       '927960766101-onks5l4bmiqvblvm0eea4hhteesn9m6k'
       '.apps.googleusercontent.com';
