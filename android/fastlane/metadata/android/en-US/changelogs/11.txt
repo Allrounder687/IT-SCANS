@@ -1,0 +1,3 @@
+v1.0.11+11:
+• Enabled R8 code optimization, obfuscation, and resource shrinking to meet Google Play DEX optimization requirements
+• Added targeted ProGuard keep rules for Flutter embedding and PDF rendering plugins

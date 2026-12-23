@@ -7,6 +7,11 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-23
+
+### Changed
+- **Google Play DEX Code Optimization (R8):** Enabled `isMinifyEnabled = true` and `isShrinkResources = true` with `proguard-android-optimize.txt` and targeted [proguard-rules.pro](android/app/proguard-rules.pro) keep rules (`io.flutter.**`, `com.shockwave.**`, Play Core optional `-dontwarn`, reflection attributes) to push obfuscation well above Play Console's 25% threshold and reduce APK/AAB size & memory usage.
+
 ## [1.0.10] - 2026-12-23
 
 ### Fixed
