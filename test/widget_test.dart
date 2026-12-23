@@ -9,6 +9,9 @@ import 'package:itscans/providers/auth_provider.dart';
 import 'package:itscans/providers/inbox_provider.dart';
 import 'package:itscans/providers/library_provider.dart';
 import 'package:itscans/providers/monetization_provider.dart';
+import 'package:itscans/screens/export/export_screen.dart';
+import 'package:itscans/screens/paywall/paywall_screen.dart';
+import 'package:itscans/screens/settings/settings_screen.dart';
 import 'package:itscans/services/cloud_sync_service.dart';
 import 'package:itscans/services/monetization_service.dart';
 import 'package:itscans/services/storage_service.dart';
@@ -16,14 +19,22 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestStorageService extends StorageService {
+  final List<ScanDocument> docs;
+
+  _TestStorageService({this.docs = const []});
+
   @override
-  Future<List<ScanDocument>> getScanDocuments() async => [];
+  Future<List<ScanDocument>> getScanDocuments() async =>
+      List<ScanDocument>.from(docs);
 
   @override
   Future<List<AppSection>> getSections() async => [];
 
   @override
   Future<List<AppSubfolder>> getAllSubfolders() async => [];
+
+  @override
+  Future<void> deleteDocument(String id) async {}
 }
 
 class _TestCloudSyncService extends CloudSyncService {
@@ -45,8 +56,18 @@ class _TestMonetizationService extends MonetizationService {
   Future<int> getPurchasedScans() async => 0;
 }
 
-Future<void> _pumpTestApp(WidgetTester tester, Size screenSize) async {
-  SharedPreferences.setMockInitialValues({});
+Future<void> _pumpTestApp(
+  WidgetTester tester,
+  Size screenSize, {
+  List<ScanDocument> docs = const [],
+  bool largeText = false,
+  double textScale = 1.0,
+  Widget? homeOverride,
+}) async {
+  SharedPreferences.setMockInitialValues({
+    if (largeText) 'is_large_text_enabled': true,
+    if (largeText) 'text_scale_factor': textScale,
+  });
   final prefs = await SharedPreferences.getInstance();
 
   tester.view.physicalSize = screenSize;
@@ -56,7 +77,7 @@ Future<void> _pumpTestApp(WidgetTester tester, Size screenSize) async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider(
-          create: (_) => LibraryProvider(_TestStorageService()),
+          create: (_) => LibraryProvider(_TestStorageService(docs: docs)),
         ),
         ChangeNotifierProvider(
           create: (_) => MonetizationProvider(_TestMonetizationService()),
@@ -73,7 +94,20 @@ Future<void> _pumpTestApp(WidgetTester tester, Size screenSize) async {
               previous ?? InboxProvider(library),
         ),
       ],
-      child: const ItScansApp(),
+      child: homeOverride == null
+          ? const ItScansApp()
+          : MaterialApp(
+              builder: (context, child) {
+                final accessibility = context.watch<AccessibilityProvider>();
+                return MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(accessibility.currentScale),
+                  ),
+                  child: child!,
+                );
+              },
+              home: homeOverride,
+            ),
     ),
   );
 
@@ -83,6 +117,15 @@ Future<void> _pumpTestApp(WidgetTester tester, Size screenSize) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  final sampleDoc = ScanDocument(
+    id: 'doc-1',
+    name: 'Quarterly Expense Receipt 2026',
+    pageCount: 2,
+    filePath: '/nonexistent/sample.jpg',
+    createdAt: DateTime(2026, 12, 20, 10, 30),
+    category: 'Receipts',
+  );
 
   testWidgets('App boots cleanly on compact phone (320x568)', (tester) async {
     addTearDown(() => tester.view.resetPhysicalSize());
@@ -100,6 +143,107 @@ void main() {
 
     expect(find.text('Scan document'), findsOneWidget);
     expect(find.text('Recent Scans'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Large text (1.75x) renders Home, grid, and list cleanly on narrow phone',
+      (tester) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await _pumpTestApp(
+      tester,
+      const Size(320, 568),
+      docs: [sampleDoc],
+      largeText: true,
+      textScale: 1.75,
+    );
+
+    expect(find.text('Quarterly Expense Receipt 2026'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Switch to Grid view
+    await tester.tap(find.byIcon(Icons.view_agenda_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Quarterly Expense Receipt 2026'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Switch to List view
+    await tester.tap(find.byIcon(Icons.grid_view_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Quarterly Expense Receipt 2026'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Undo delete SnackBar auto-dismisses after undoWindow',
+      (tester) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await _pumpTestApp(
+      tester,
+      const Size(412, 915),
+      docs: [sampleDoc],
+    );
+
+    // Enter selection mode, select document, delete it.
+    await tester.tap(find.text('Select'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quarterly Expense Receipt 2026'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete (1)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('UNDO'), findsOneWidget);
+
+    // Wait past the undo window plus SnackBar close animation.
+    await tester.pump(LibraryProvider.undoWindow);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('UNDO'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PaywallScreen handles 1.75x text scale without overflow',
+      (tester) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await _pumpTestApp(
+      tester,
+      const Size(320, 568),
+      docs: [sampleDoc],
+      largeText: true,
+      textScale: 1.75,
+      homeOverride: const PaywallScreen(),
+    );
+    expect(find.text('1-Year VIP'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ExportScreen handles 1.75x text scale without overflow',
+      (tester) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await _pumpTestApp(
+      tester,
+      const Size(320, 568),
+      docs: [sampleDoc],
+      largeText: true,
+      textScale: 1.75,
+      homeOverride: ExportScreen(document: sampleDoc),
+    );
+    expect(find.text('Save PDF'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SettingsScreen handles 1.75x text scale without overflow',
+      (tester) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await _pumpTestApp(
+      tester,
+      const Size(320, 568),
+      docs: [sampleDoc],
+      largeText: true,
+      textScale: 1.75,
+      homeOverride: const SettingsScreen(),
+    );
+    await tester.scrollUntilVisible(find.text('Large Text'), 100);
+    expect(find.text('Large Text'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

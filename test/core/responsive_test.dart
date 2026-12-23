@@ -56,5 +56,14 @@ void main() {
     expect(tabletLayout.isTablet, isTrue);
     expect(tabletLayout.gridColumns, 3);
     expect(tabletLayout.horizontalPadding, 24);
+
+    expect(
+      narrowLayout.gridAspectRatioForTextScale(1.0),
+      narrowLayout.gridAspectRatio,
+    );
+    expect(
+      narrowLayout.gridAspectRatioForTextScale(1.75),
+      lessThan(narrowLayout.gridAspectRatio),
+    );
   });
 }

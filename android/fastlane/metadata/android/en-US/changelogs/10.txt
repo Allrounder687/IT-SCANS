@@ -1,0 +1,4 @@
+v1.0.10+10:
+• Fixed Undo delete overlay staying stuck on screen (now auto-dismisses after 4 seconds)
+• Improved word wrapping and spacing at larger font sizes (1.3x–1.75x) across Home, Grid, Paywall, Export, and Settings
+• Fixed timer leak, dialog controller leaks, chronological undo restore, and Direct Send auth sharing

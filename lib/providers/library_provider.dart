@@ -19,6 +19,9 @@ class LibraryProvider extends ChangeNotifier {
   String _searchQuery = '';
   String? _customSaveLocation;
 
+  /// How long a soft-deleted document remains restorable via the Undo snackbar.
+  static const Duration undoWindow = Duration(seconds: 4);
+
   final Map<String, ScanDocument> _hiddenDocuments = {};
   final Map<String, Timer> _deleteTimers = {};
 
@@ -47,6 +50,8 @@ class LibraryProvider extends ChangeNotifier {
   }
 
   String? get customSaveLocation => _customSaveLocation;
+
+  List<ScanDocument> get allDocuments => List.unmodifiable(_documents);
 
   List<ScanDocument> get documents {
     var filtered = _documents;
@@ -199,7 +204,7 @@ class LibraryProvider extends ChangeNotifier {
     notifyListeners();
 
     _deleteTimers[id]?.cancel();
-    _deleteTimers[id] = Timer(const Duration(seconds: 4), () {
+    _deleteTimers[id] = Timer(undoWindow, () {
       _deleteTimers.remove(id);
       if (_hiddenDocuments.containsKey(id)) {
         unawaited(_executeDelete(id));
@@ -211,7 +216,9 @@ class LibraryProvider extends ChangeNotifier {
     _deleteTimers.remove(id)?.cancel();
     final doc = _hiddenDocuments.remove(id);
     if (doc != null) {
-      _documents.insert(0, doc);
+      _documents.removeWhere((existing) => existing.id == doc.id);
+      _documents.add(doc);
+      _documents.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       notifyListeners();
     }
   }
@@ -239,7 +246,7 @@ class LibraryProvider extends ChangeNotifier {
         _hiddenDocuments[id] = doc;
 
         _deleteTimers[id]?.cancel();
-        _deleteTimers[id] = Timer(const Duration(seconds: 4), () {
+        _deleteTimers[id] = Timer(undoWindow, () {
           _deleteTimers.remove(id);
           if (_hiddenDocuments.containsKey(id)) {
             unawaited(_executeDelete(id));

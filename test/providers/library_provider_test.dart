@@ -178,4 +178,37 @@ void main() {
     expect(provider.documents.length, 1);
     expect(provider.documents.first.id, 'doc-3');
   });
+
+  test('undoDelete restores document in chronological order', () async {
+    final storage = _FakeStorageService();
+    final provider = LibraryProvider(storage);
+    await provider.ready;
+
+    final newer = ScanDocument(
+      id: 'newer',
+      name: 'Newer Doc',
+      pageCount: 1,
+      filePath: '/tmp/newer.pdf',
+      createdAt: DateTime(2026, 8, 20),
+      category: 'Documents',
+    );
+    final older = ScanDocument(
+      id: 'older',
+      name: 'Older Doc',
+      pageCount: 1,
+      filePath: '/tmp/older.pdf',
+      createdAt: DateTime(2026, 8, 10),
+      category: 'Documents',
+    );
+
+    await provider.addDocument(older);
+    await provider.addDocument(newer);
+    expect(provider.documents.map((d) => d.id).toList(), ['newer', 'older']);
+
+    provider.deleteDocument('older');
+    expect(provider.documents.map((d) => d.id).toList(), ['newer']);
+
+    provider.undoDelete('older');
+    expect(provider.documents.map((d) => d.id).toList(), ['newer', 'older']);
+  });
 }

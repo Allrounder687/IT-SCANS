@@ -56,6 +56,15 @@ class AppLayout {
 
   double get gridAspectRatio => isNarrow ? 0.72 : 0.78;
 
+  /// Scales grid card height smoothly upward when accessibility text scaling
+  /// is active so titles and metadata never clip or overflow.
+  double gridAspectRatioForTextScale(double textScale) {
+    final base = gridAspectRatio;
+    if (textScale <= 1.0) return base;
+    final adjusted = base / (1.0 + (textScale - 1.0) * 0.45);
+    return adjusted.clamp(0.48, base);
+  }
+
   double get greetingFontSize => (width * 0.056).clamp(18.0, 24.0);
   double get sectionTitleFontSize => (width * 0.046).clamp(16.0, 20.0);
   double get exportTitleFontSize => (width * 0.055).clamp(18.0, 24.0);

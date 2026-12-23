@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -9,7 +10,7 @@ Future<void> showMoveDocumentDialog(
   BuildContext context,
   ScanDocument document,
 ) async {
-  await showDialog(
+  await showDialog<void>(
     context: context,
     builder: (context) => MoveDocumentDialog(document: document),
   );
@@ -92,7 +93,10 @@ class _MoveDocumentDialogState extends State<MoveDocumentDialog> {
                   items: categories.map((cat) {
                     return DropdownMenuItem(
                       value: cat,
-                      child: Text(cat),
+                      child: Text(
+                        cat,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     );
                   }).toList(),
                 ),
@@ -128,6 +132,7 @@ class _MoveDocumentDialogState extends State<MoveDocumentDialog> {
                         value: null,
                         child: Text(
                           'None (Root of Section)',
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontStyle: FontStyle.italic,
                             color: appTextMuted,
@@ -137,7 +142,10 @@ class _MoveDocumentDialogState extends State<MoveDocumentDialog> {
                       ...subfolders.map((sub) {
                         return DropdownMenuItem<String?>(
                           value: sub.name,
-                          child: Text(sub.name),
+                          child: Text(
+                            sub.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         );
                       }),
                     ],
@@ -162,10 +170,12 @@ class _MoveDocumentDialogState extends State<MoveDocumentDialog> {
           ),
           onPressed: () {
             if (_selectedCategory != null) {
-              library.moveDocument(
-                widget.document.id,
-                _selectedCategory!,
-                _selectedSubfolder,
+              unawaited(
+                library.moveDocument(
+                  widget.document.id,
+                  _selectedCategory!,
+                  _selectedSubfolder,
+                ),
               );
               Navigator.pop(context);
             }

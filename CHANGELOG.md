@@ -7,6 +7,30 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-23
+
+### Fixed
+- **Undo Delete Overlay Stuck Permanently:** Explicitly set `persist: false` on delete Undo `SnackBar`s (Flutter 3.44+ defaults `persist` to `true` when an `action` is present) and clear queued snackbars before showing a new one. Shared `LibraryProvider.undoWindow` (4s) between the UI and the delete timer so both stay in sync.
+- **Word Wrapping & Large Font Size Layouts (1.3x–1.75x):**
+  - Replaced fixed-height search bar, category pills, subfolder pills, and recent contacts list with flexible min-height/scrollable containers so text never clips vertically.
+  - Stacked the `HomeScreen` header actions above the greeting and wrapped the section header when text scaling is active on narrow screens so words are not squeezed or broken letter-by-letter.
+  - Allowed multi-line word wrapping (`maxLines: 2, softWrap: true`) on greeting, section titles, document titles (`DocumentCard`, `DocumentGridCard`, `ExportScreen`, `InboxScreen`, `CloudManagementScreen`), account details, and `ScanButton`.
+  - Scaled `GridView` card aspect ratio dynamically with `AppLayout.gridAspectRatioForTextScale` to avoid overflows at large font sizes.
+  - Stacked `PaywallScreen` choice card prices underneath titles/subtitles and `ExportScreen` Share/Save PDF buttons vertically at large font sizes on narrow screens; switched paywall footer actions to `Wrap`.
+  - Moved `MediaQuery` `textScaler` above `BiometricWrapper` so the App Lock screen respects the Large Text setting.
+  - Wrapped `PopupMenuItem` labels in `Flexible` and added `TextOverflow.ellipsis` in `MoveDocumentDialog` dropdowns.
+  - Clamped `AccessibilityProvider.textScaleFactor` on the Settings `Slider` (`1.1..1.75`) to prevent assertion crashes.
+- **Other Bug Fixes & Leak Cleanup:**
+  - Restored soft-deleted documents in chronological (`createdAt DESC`) order on `undoDelete`.
+  - Replaced inline `TextEditingController`s in `HomeScreen`, `ExportScreen`, and `PaywallScreen` dialogs with stateful dialog widgets that dispose controllers cleanly and support keyboard submit.
+  - Shared `AuthProvider.syncService` with `FirebaseShareService` so Direct Send to User uses the authenticated Google Drive client.
+  - Disposed banner/interstitial ads immediately when leaving the ad-supported tier (e.g. upgrading to Pro or redeeming a promo code).
+  - Tightened startup `_runOcrSweep` to match only auto-generated `Scan YYYY-MM-DD...` names across `library.allDocuments`.
+  - Added user feedback when manual AI auto-naming finds no better name and cleared stale snackbars first.
+  - Guarded `Image.file` previews with `errorBuilder`, `recentContacts` avatar indexing against empty strings, and `InboxScreen` sender email against `null`.
+  - Replaced uncancellable `Future.delayed` in `RotatingSubtitle` with a cancellable `Timer` to prevent pending-timer leaks on card disposal.
+  - Made the entire `PaywallScreen` scrollable via `CustomScrollView` + `SliverFillRemaining(hasScrollBody: false)` so compact screens never overflow at 1.75x text scale.
+
 ## [1.0.6] - 2026-11-27
 
 ### Changed

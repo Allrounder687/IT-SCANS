@@ -40,43 +40,71 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Check deployment secrets
+        id: check_secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_PLAY_JSON_KEY: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "KEYSTORE_BASE64 secret not set — skipping build & upload."
+          fi
+          if [ -n "$GOOGLE_PLAY_JSON_KEY" ]; then
+            echo "has_play_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_play_key=false" >> "$GITHUB_OUTPUT"
+            echo "GOOGLE_PLAY_JSON_KEY secret not set — skipping Play Store upload."
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "has_google_services=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_google_services=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decode google-services.json
+        if: steps.check_secrets.outputs.has_google_services == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: echo "$GOOGLE_SERVICES_JSON" | base64 --decode > android/app/google-services.json
+
       - name: Decode keystore & write key.properties
+        if: steps.check_secrets.outputs.has_keystore == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/release.jks
-            cat > android/key.properties <<EOF
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/release.jks
+          cat > android/key.properties <<EOF
           storePassword=$KEYSTORE_PASSWORD
           keyPassword=$KEY_PASSWORD
           keyAlias=$KEY_ALIAS
           storeFile=../release.jks
           EOF
-          else
-            echo "KEYSTORE_BASE64 secret not set — skipping Play Store upload."
-          fi
 
       - name: Build release App Bundle
-        if: secrets.KEYSTORE_BASE64 != ''
+        if: steps.check_secrets.outputs.has_keystore == 'true'
         run: flutter build appbundle --release
 
       - name: Setup Fastlane
-        if: secrets.GOOGLE_PLAY_JSON_KEY != '' && secrets.KEYSTORE_BASE64 != ''
+        if: steps.check_secrets.outputs.has_play_key == 'true' && steps.check_secrets.outputs.has_keystore == 'true'
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.2"
 
       - name: Install Fastlane
-        if: secrets.GOOGLE_PLAY_JSON_KEY != '' && secrets.KEYSTORE_BASE64 != ''
+        if: steps.check_secrets.outputs.has_play_key == 'true' && steps.check_secrets.outputs.has_keystore == 'true'
         run: gem install fastlane --no-document
 
       - name: Upload to Google Play Console
-        if: secrets.GOOGLE_PLAY_JSON_KEY != '' && secrets.KEYSTORE_BASE64 != ''
+        if: steps.check_secrets.outputs.has_play_key == 'true' && steps.check_secrets.outputs.has_keystore == 'true'
         working-directory: android
         env:
           SUPPLY_JSON_KEY_DATA: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
-          DEPLOY_TRACK: ${{ github.event.inputs.track || 'internal' }}
+          DEPLOY_TRACK: ${{ github.event.inputs.track || 'alpha' }}
         run: fastlane deploy_track track:"$DEPLOY_TRACK"

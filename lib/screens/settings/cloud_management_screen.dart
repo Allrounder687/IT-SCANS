@@ -143,7 +143,8 @@ class _CloudManagementScreenState extends State<CloudManagementScreen> {
                           color: Colors.white,
                           fontWeight: FontWeight.w600,
                         ),
-                        maxLines: 1,
+                        softWrap: true,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(

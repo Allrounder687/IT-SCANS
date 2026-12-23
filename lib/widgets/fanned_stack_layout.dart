@@ -121,7 +121,7 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
               children: [
                 Expanded(
                   child: Stack(
-                    clipBehavior: Clip.none,
+                    clipBehavior: Clip.antiAlias,
                     children: List.generate(displayCount, (index) {
                       final reverseIndex = displayCount - 1 - index;
                       final doc = displayDocs[index];
@@ -162,6 +162,7 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
                   child: Center(
                     child: Text(
                       'Tap stack to view ${widget.documents.length} scan${widget.documents.length == 1 ? '' : 's'}',
+                      textAlign: TextAlign.center,
                       style: GoogleFonts.inter(
                         color: appTextMuted,
                         fontSize: 12,

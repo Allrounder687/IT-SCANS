@@ -112,10 +112,13 @@ class _InboxScreenState extends State<InboxScreen> {
 
           if (snapshot.hasError) {
             return Center(
-              child: Text(
-                'Something went wrong.\nPlease ensure you are logged in.',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(color: Colors.red),
+              child: Padding(
+                padding: EdgeInsets.all(layout.horizontalPadding),
+                child: Text(
+                  'Something went wrong.\nPlease ensure you are logged in.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(color: Colors.red),
+                ),
               ),
             );
           }
@@ -170,7 +173,8 @@ class _InboxScreenState extends State<InboxScreen> {
                     color: Colors.white,
                     fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
                   ),
-                  maxLines: 1,
+                  softWrap: true,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Column(
@@ -178,10 +182,11 @@ class _InboxScreenState extends State<InboxScreen> {
                   children: [
                     const SizedBox(height: 4),
                     Text(
-                      'From: ${message['senderEmail']}',
+                      'From: ${(message['senderEmail'] as String?) ?? 'Unknown sender'}',
                       style:
                           GoogleFonts.inter(color: appTextMuted, fontSize: 12),
-                      maxLines: 1,
+                      softWrap: true,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),

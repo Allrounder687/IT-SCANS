@@ -166,7 +166,7 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     Expanded(
                       child: Slider(
-                        value: accessibility.textScaleFactor,
+                        value: accessibility.textScaleFactor.clamp(1.1, 1.75),
                         min: 1.1,
                         max: 1.75,
                         divisions: 6,
@@ -218,13 +218,15 @@ class SettingsScreen extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
               ),
-              maxLines: 1,
+              softWrap: true,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
               auth.currentUser?.email ?? '',
               style: GoogleFonts.inter(color: appTextMuted, fontSize: 13),
-              maxLines: 1,
+              softWrap: true,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
             trailing: IconButton(

@@ -6,9 +6,13 @@ import 'package:firebase_core/firebase_core.dart';
 import 'cloud_sync_service.dart';
 
 class FirebaseShareService {
+  final CloudSyncService _syncService;
+
+  FirebaseShareService({CloudSyncService? syncService})
+      : _syncService = syncService ?? CloudSyncService();
+
   FirebaseFirestore get _firestore => FirebaseFirestore.instance;
   FirebaseAuth get _auth => FirebaseAuth.instance;
-  final CloudSyncService _syncService = CloudSyncService();
 
   bool get _isFirebaseInitialized => Firebase.apps.isNotEmpty;
 

@@ -18,7 +18,6 @@ import '../../widgets/biometric_wrapper.dart';
 class ExportScreen extends StatelessWidget {
   final ScanDocument document;
   final ExportService _exportService = ExportService();
-  final FirebaseShareService _shareService = FirebaseShareService();
 
   ExportScreen({super.key, required this.document});
 
@@ -88,41 +87,52 @@ class ExportScreen extends StatelessWidget {
                     style: GoogleFonts.inter(color: appTextMuted),
                   ),
                 if (recentContacts.isNotEmpty)
-                  SizedBox(
-                    height: 80,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: recentContacts.length,
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(width: 16),
-                      itemBuilder: (context, index) {
-                        final contact = recentContacts[index];
-                        return GestureDetector(
-                          onTap: () => Navigator.pop(context, contact),
-                          child: Column(
-                            children: [
-                              CircleAvatar(
-                                backgroundColor:
-                                    appAccent.withValues(alpha: 0.2),
-                                child: Text(
-                                  contact[0].toUpperCase(),
-                                  style: const TextStyle(color: appAccent),
-                                ),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var index = 0;
+                            index < recentContacts.length;
+                            index++)
+                          Padding(
+                            padding: EdgeInsets.only(
+                              left: index == 0 ? 0 : 16,
+                            ),
+                            child: GestureDetector(
+                              onTap: () =>
+                                  Navigator.pop(context, recentContacts[index]),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircleAvatar(
+                                    backgroundColor:
+                                        appAccent.withValues(alpha: 0.2),
+                                    child: Text(
+                                      recentContacts[index].isNotEmpty
+                                          ? recentContacts[index][0]
+                                              .toUpperCase()
+                                          : '?',
+                                      style: const TextStyle(color: appAccent),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    recentContacts[index].length > 10
+                                        ? '${recentContacts[index].substring(0, 8)}...'
+                                        : recentContacts[index],
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: GoogleFonts.inter(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                contact.length > 10
-                                    ? '${contact.substring(0, 8)}...'
-                                    : contact,
-                                style: GoogleFonts.inter(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        );
-                      },
+                      ],
                     ),
                   ),
                 const SizedBox(height: 20),
@@ -154,59 +164,18 @@ class ExportScreen extends StatelessWidget {
     String? finalEmail;
 
     if (email == 'NEW_CONTACT' && context.mounted) {
-      final TextEditingController emailController = TextEditingController();
       finalEmail = await showDialog<String>(
         context: context,
-        builder: (context) {
-          return AlertDialog(
-            backgroundColor: appSurface,
-            title: Text(
-              'Send to User',
-              style: GoogleFonts.spaceGrotesk(color: Colors.white),
-            ),
-            content: TextField(
-              controller: emailController,
-              style: GoogleFonts.inter(color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Enter recipient email',
-                hintStyle: GoogleFonts.inter(color: appTextMuted),
-                enabledBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: appLine),
-                ),
-                focusedBorder: const UnderlineInputBorder(
-                  borderSide: BorderSide(color: appAccent),
-                ),
-              ),
-              keyboardType: TextInputType.emailAddress,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(
-                  'Cancel',
-                  style: GoogleFonts.inter(color: appTextMuted),
-                ),
-              ),
-              TextButton(
-                onPressed: () =>
-                    Navigator.pop(context, emailController.text.trim()),
-                child: Text(
-                  'Send',
-                  style: GoogleFonts.inter(
-                    color: appAccent,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+        builder: (context) => const _EmailRecipientDialog(),
       );
     } else {
       finalEmail = email;
     }
 
     if (finalEmail != null && finalEmail.isNotEmpty && context.mounted) {
+      final shareService = FirebaseShareService(
+        syncService: context.read<AuthProvider>().syncService,
+      );
       if (!recentContacts.contains(finalEmail)) {
         recentContacts.insert(0, finalEmail);
         if (recentContacts.length > 5) {
@@ -216,21 +185,24 @@ class ExportScreen extends StatelessWidget {
       }
 
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
         SnackBar(
           content: Text('Sending document...', style: GoogleFonts.inter()),
         ),
       );
 
       try {
-        await _shareService.shareDocument(
+        await shareService.shareDocument(
           doc.filePath,
           '${doc.name}.pdf',
           finalEmail,
         );
 
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
             SnackBar(
               content: Text(
                 'Document sent to $finalEmail successfully!',
@@ -243,7 +215,8 @@ class ExportScreen extends StatelessWidget {
       } catch (e) {
         if (context.mounted) {
           final errorMsg = e.toString().replaceAll('Exception: ', '');
-          ScaffoldMessenger.of(context).showSnackBar(
+          messenger.clearSnackBars();
+          messenger.showSnackBar(
             SnackBar(
               content: Text('Failed: $errorMsg', style: GoogleFonts.inter()),
             ),
@@ -302,6 +275,13 @@ class ExportScreen extends StatelessWidget {
                             : Image.file(
                                 File(liveDoc.filePath),
                                 fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Center(
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: appTextMuted,
+                                    size: 48,
+                                  ),
+                                ),
                               ),
                       ),
                     );
@@ -343,79 +323,109 @@ class ExportScreen extends StatelessWidget {
                           fontWeight: FontWeight.bold,
                           color: Colors.white,
                         ),
-                        maxLines: 1,
+                        softWrap: true,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 4),
                       Text(
                         '${liveDoc.pageCount} page(s)${isPdf && liveDoc.pageCount > 1 ? ' • swipe left/right' : ''}',
+                        textAlign: TextAlign.center,
                         style: GoogleFonts.jetBrainsMono(
                           color: appTextMuted,
                           fontSize: 12,
                         ),
                       ),
                       SizedBox(height: layout.isCompactHeight ? 14 : 18),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => _shareDocument(liveDoc),
-                              icon: const Icon(
-                                Icons.share,
-                                color: Colors.blueAccent,
-                                size: 19,
-                              ),
-                              label: Text(
-                                'Share',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.spaceGrotesk(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 13),
-                                side: const BorderSide(color: appLine),
-                                backgroundColor:
-                                    Colors.blueAccent.withValues(alpha: 0.15),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
+                      Builder(
+                        builder: (context) {
+                          final textScale =
+                              MediaQuery.textScalerOf(context).scale(1.0);
+                          final stackButtons =
+                              textScale > 1.2 && layout.width < 420;
+
+                          final shareButton = OutlinedButton.icon(
+                            onPressed: () => _shareDocument(liveDoc),
+                            icon: const Icon(
+                              Icons.share,
+                              color: Colors.blueAccent,
+                              size: 19,
+                            ),
+                            label: Text(
+                              'Share',
+                              softWrap: true,
+                              maxLines: 2,
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.spaceGrotesk(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () => _savePdf(context, liveDoc),
-                              icon: const Icon(
-                                Icons.picture_as_pdf,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 13,
+                                horizontal: 12,
+                              ),
+                              side: const BorderSide(color: appLine),
+                              backgroundColor:
+                                  Colors.blueAccent.withValues(alpha: 0.15),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          );
+
+                          final saveButton = ElevatedButton.icon(
+                            onPressed: () => _savePdf(context, liveDoc),
+                            icon: const Icon(
+                              Icons.picture_as_pdf,
+                              color: Colors.black,
+                              size: 19,
+                            ),
+                            label: Text(
+                              'Save PDF',
+                              softWrap: true,
+                              maxLines: 2,
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.spaceGrotesk(
                                 color: Colors.black,
-                                size: 19,
-                              ),
-                              label: Text(
-                                'Save PDF',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.spaceGrotesk(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: appAccent,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
-                          ),
-                        ],
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: appAccent,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 13,
+                                horizontal: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          );
+
+                          if (stackButtons) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                shareButton,
+                                const SizedBox(height: 10),
+                                saveButton,
+                              ],
+                            );
+                          }
+
+                          return Row(
+                            children: [
+                              Expanded(child: shareButton),
+                              const SizedBox(width: 12),
+                              Expanded(child: saveButton),
+                            ],
+                          );
+                        },
                       ),
                       Consumer<AuthProvider>(
                         builder: (context, auth, child) {
@@ -518,6 +528,74 @@ class ExportScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EmailRecipientDialog extends StatefulWidget {
+  const _EmailRecipientDialog();
+
+  @override
+  State<_EmailRecipientDialog> createState() => _EmailRecipientDialogState();
+}
+
+class _EmailRecipientDialogState extends State<_EmailRecipientDialog> {
+  final TextEditingController _emailController = TextEditingController();
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, _emailController.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: appSurface,
+      title: Text(
+        'Send to User',
+        style: GoogleFonts.spaceGrotesk(color: Colors.white),
+      ),
+      content: TextField(
+        controller: _emailController,
+        style: GoogleFonts.inter(color: Colors.white),
+        textInputAction: TextInputAction.send,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          hintText: 'Enter recipient email',
+          hintStyle: GoogleFonts.inter(color: appTextMuted),
+          enabledBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: appLine),
+          ),
+          focusedBorder: const UnderlineInputBorder(
+            borderSide: BorderSide(color: appAccent),
+          ),
+        ),
+        keyboardType: TextInputType.emailAddress,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            'Cancel',
+            style: GoogleFonts.inter(color: appTextMuted),
+          ),
+        ),
+        TextButton(
+          onPressed: _submit,
+          child: Text(
+            'Send',
+            style: GoogleFonts.inter(
+              color: appAccent,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

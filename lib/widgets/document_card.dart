@@ -53,7 +53,17 @@ class DocumentCard extends StatelessWidget {
           : AbsorbPointer(
               child: isPdf
                   ? AppPdfViewer(filePath: document.filePath, isThumbnail: true)
-                  : Image.file(File(document.filePath), fit: BoxFit.cover),
+                  : Image.file(
+                      File(document.filePath),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: appTextMuted,
+                          size: 20,
+                        ),
+                      ),
+                    ),
             ),
     );
 
@@ -183,7 +193,8 @@ class DocumentCard extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         color: Colors.white,
                       ),
-                      maxLines: 1,
+                      softWrap: true,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 4),
@@ -236,9 +247,11 @@ class DocumentCard extends StatelessWidget {
                             color: Colors.white,
                           ),
                           const SizedBox(width: 12),
-                          Text(
-                            'Move',
-                            style: GoogleFonts.inter(color: Colors.white),
+                          Flexible(
+                            child: Text(
+                              'Move',
+                              style: GoogleFonts.inter(color: Colors.white),
+                            ),
                           ),
                         ],
                       ),
@@ -253,9 +266,11 @@ class DocumentCard extends StatelessWidget {
                             color: appAccent,
                           ),
                           const SizedBox(width: 12),
-                          Text(
-                            'Auto-Name',
-                            style: GoogleFonts.inter(color: Colors.white),
+                          Flexible(
+                            child: Text(
+                              'Auto-Name',
+                              style: GoogleFonts.inter(color: Colors.white),
+                            ),
                           ),
                         ],
                       ),

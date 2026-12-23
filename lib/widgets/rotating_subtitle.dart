@@ -17,6 +17,7 @@ class RotatingSubtitle extends StatefulWidget {
 
 class _RotatingSubtitleState extends State<RotatingSubtitle> {
   int _currentIndex = 0;
+  Timer? _startTimer;
   Timer? _timer;
 
   @override
@@ -25,23 +26,22 @@ class _RotatingSubtitleState extends State<RotatingSubtitle> {
     // Slightly offset initial start so all cards don't flip at the exact same ms.
     final delay = (hashCode % 1000) + 2000;
 
-    unawaited(
-      Future<void>.delayed(Duration(milliseconds: delay), () {
-        if (mounted && widget.texts.length > 1) {
-          _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-            if (mounted) {
-              setState(() {
-                _currentIndex = (_currentIndex + 1) % widget.texts.length;
-              });
-            }
-          });
-        }
-      }),
-    );
+    _startTimer = Timer(Duration(milliseconds: delay), () {
+      if (mounted && widget.texts.length > 1) {
+        _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+          if (mounted) {
+            setState(() {
+              _currentIndex = (_currentIndex + 1) % widget.texts.length;
+            });
+          }
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
+    _startTimer?.cancel();
     _timer?.cancel();
     super.dispose();
   }

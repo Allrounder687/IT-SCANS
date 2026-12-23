@@ -91,6 +91,20 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_interstitialAd == null) {
         _loadInterstitialAd();
       }
+    } else {
+      if (_bannerAd != null || _isBannerAdLoaded) {
+        _bannerAd?.dispose();
+        _bannerAd = null;
+        if (mounted && _isBannerAdLoaded) {
+          setState(() => _isBannerAdLoaded = false);
+        } else {
+          _isBannerAdLoaded = false;
+        }
+      }
+      if (_interstitialAd != null) {
+        _interstitialAd?.dispose();
+        _interstitialAd = null;
+      }
     }
   }
 
@@ -185,11 +199,9 @@ class _HomeScreenState extends State<HomeScreen> {
     await library.ready;
     if (!mounted) return;
 
-    final pendingDocs = library.documents
-        .where(
-          (doc) =>
-              doc.name.startsWith('Scan 20') || doc.name.startsWith('Scan 2'),
-        )
+    final autoScanPattern = RegExp(r'^Scan \d{4}-\d{2}-\d{2}');
+    final pendingDocs = library.allDocuments
+        .where((doc) => autoScanPattern.hasMatch(doc.name))
         .toList();
 
     for (final doc in pendingDocs) {
@@ -476,44 +488,12 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<String?> _showInputDialog(String title, {String? initialValue}) async {
-    final controller = TextEditingController(text: initialValue);
+  Future<String?> _showInputDialog(String title, {String? initialValue}) {
     return showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: appSurface,
-        title:
-            Text(title, style: GoogleFonts.spaceGrotesk(color: Colors.white)),
-        content: TextField(
-          controller: controller,
-          style: GoogleFonts.inter(color: Colors.white),
-          decoration: const InputDecoration(
-            focusedBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: appAccent),
-            ),
-          ),
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Cancel',
-              style: GoogleFonts.inter(color: appTextMuted),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: Text(
-              'Save',
-              style: GoogleFonts.inter(
-                color: appAccent,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
+      builder: (context) => _TextInputDialog(
+        title: title,
+        initialValue: initialValue,
       ),
     );
   }
@@ -550,10 +530,16 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedDocs.clear();
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
       SnackBar(
-        content: Text('$count scans deleted.', style: GoogleFonts.inter()),
+        content: Text(
+          '$count scan${count == 1 ? '' : 's'} deleted.',
+          style: GoogleFonts.inter(),
+        ),
         backgroundColor: appSurface,
+        persist: false,
         action: SnackBarAction(
           label: 'UNDO',
           textColor: appAccent,
@@ -564,7 +550,7 @@ class _HomeScreenState extends State<HomeScreen> {
             }
           },
         ),
-        duration: const Duration(seconds: 4),
+        duration: LibraryProvider.undoWindow,
       ),
     );
   }
@@ -579,10 +565,13 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.read<LibraryProvider>();
     library.deleteDocument(doc.id);
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
       SnackBar(
         content: Text('Document deleted.', style: GoogleFonts.inter()),
         backgroundColor: appSurface,
+        persist: false,
         action: SnackBarAction(
           label: 'UNDO',
           textColor: appAccent,
@@ -591,7 +580,7 @@ class _HomeScreenState extends State<HomeScreen> {
             library.undoDelete(doc.id);
           },
         ),
-        duration: const Duration(seconds: 4),
+        duration: LibraryProvider.undoWindow,
       ),
     );
   }
@@ -601,6 +590,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final library = context.read<LibraryProvider>();
     final messenger = ScaffoldMessenger.of(context);
 
+    messenger.clearSnackBars();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -608,7 +598,7 @@ class _HomeScreenState extends State<HomeScreen> {
           style: GoogleFonts.inter(),
         ),
         backgroundColor: appSurface,
-        duration: const Duration(seconds: 1),
+        duration: const Duration(seconds: 2),
       ),
     );
     try {
@@ -622,6 +612,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         unawaited(HapticFeedback.lightImpact());
         if (mounted) {
+          messenger.clearSnackBars();
           messenger.showSnackBar(
             SnackBar(
               content: Text(
@@ -633,9 +624,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           );
         }
+      } else if (mounted) {
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'No better name detected.',
+              style: GoogleFonts.inter(),
+            ),
+            backgroundColor: appSurface,
+            duration: const Duration(seconds: 2),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
+        messenger.clearSnackBars();
         messenger.showSnackBar(
           SnackBar(
             content: Text(
@@ -661,167 +665,195 @@ class _HomeScreenState extends State<HomeScreen> {
     return false;
   }
 
-  Widget _buildHeader(BuildContext context, AppLayout layout) {
+  Widget _buildHeaderActions(BuildContext context) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: Consumer<AuthProvider>(
-            builder: (context, auth, child) {
-              final name = auth.currentUser?.displayName;
-              final firstName = (name != null && name.isNotEmpty)
-                  ? name.split(' ').first
-                  : null;
-              final greetingText = firstName != null
-                  ? '${_getGreeting()}, $firstName'
-                  : _getGreeting();
-
-              return Text(
-                greetingText,
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: layout.greetingFontSize,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                  letterSpacing: -0.5,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              );
-            },
-          ),
-        ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Consumer<MonetizationProvider>(
-              builder: (context, monetization, child) {
-                if (monetization.isAdSupported && !monetization.isPremium) {
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 4.0),
-                    child: TextButton.icon(
-                      onPressed: () {
-                        unawaited(
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const PaywallScreen(),
-                            ),
-                          ),
-                        );
-                      },
-                      icon: const Icon(
-                        Icons.workspace_premium,
-                        color: appAccent,
-                        size: 16,
-                      ),
-                      label: Text(
-                        'Pro',
-                        style: GoogleFonts.inter(
-                          color: appAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                      style: TextButton.styleFrom(
-                        backgroundColor: appAccent.withValues(alpha: 0.12),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                return const SizedBox.shrink();
-              },
-            ),
-            Consumer<AccessibilityProvider>(
-              builder: (context, accessibility, child) {
-                if (accessibility.isLargeTextEnabled) {
-                  return IconButton(
-                    visualDensity: VisualDensity.compact,
-                    constraints:
-                        const BoxConstraints(minWidth: 36, minHeight: 36),
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(
-                      Icons.text_increase,
-                      color: appAccent,
-                      size: 20,
-                    ),
-                    onPressed: () {
-                      unawaited(HapticFeedback.selectionClick());
-                      unawaited(accessibility.toggleLargeText());
-                    },
-                  );
-                }
-                return const SizedBox.shrink();
-              },
-            ),
-            Consumer<InboxProvider>(
-              builder: (context, inbox, child) {
-                const icon = Icon(
-                  Icons.inbox_outlined,
-                  color: Colors.white,
-                  size: 22,
-                );
-                return IconButton(
-                  visualDensity: VisualDensity.compact,
-                  constraints:
-                      const BoxConstraints(minWidth: 36, minHeight: 36),
-                  padding: EdgeInsets.zero,
-                  icon: inbox.unreadCount > 0
-                      ? Badge(
-                          label: Text('${inbox.unreadCount}'),
-                          child: icon,
-                        )
-                      : icon,
+        Consumer<MonetizationProvider>(
+          builder: (context, monetization, child) {
+            if (monetization.isAdSupported && !monetization.isPremium) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 4.0),
+                child: TextButton.icon(
                   onPressed: () {
                     unawaited(
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (context) => const InboxScreen(),
+                          builder: (_) => const PaywallScreen(),
                         ),
                       ),
                     );
                   },
-                );
-              },
-            ),
-            IconButton(
+                  icon: const Icon(
+                    Icons.workspace_premium,
+                    color: appAccent,
+                    size: 16,
+                  ),
+                  label: Text(
+                    'Pro',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: GoogleFonts.inter(
+                      color: appAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    backgroundColor: appAccent.withValues(alpha: 0.12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                ),
+              );
+            }
+            return const SizedBox.shrink();
+          },
+        ),
+        Consumer<AccessibilityProvider>(
+          builder: (context, accessibility, child) {
+            if (accessibility.isLargeTextEnabled) {
+              return IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                padding: EdgeInsets.zero,
+                tooltip: 'Disable large text',
+                icon: const Icon(
+                  Icons.text_increase,
+                  color: appAccent,
+                  size: 20,
+                ),
+                onPressed: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  unawaited(accessibility.toggleLargeText());
+                },
+              );
+            }
+            return const SizedBox.shrink();
+          },
+        ),
+        Consumer<InboxProvider>(
+          builder: (context, inbox, child) {
+            const icon = Icon(
+              Icons.inbox_outlined,
+              color: Colors.white,
+              size: 22,
+            );
+            return IconButton(
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               padding: EdgeInsets.zero,
-              icon: const Icon(
-                Icons.settings,
-                color: appTextMuted,
-                size: 22,
-              ),
+              tooltip: 'Inbox',
+              icon: inbox.unreadCount > 0
+                  ? Badge(
+                      label: Text('${inbox.unreadCount}'),
+                      child: icon,
+                    )
+                  : icon,
               onPressed: () {
                 unawaited(
                   Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (context) => const SettingsScreen(),
+                      builder: (context) => const InboxScreen(),
                     ),
                   ),
                 );
               },
-            ),
-          ],
+            );
+          },
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: EdgeInsets.zero,
+          tooltip: 'Settings',
+          icon: const Icon(
+            Icons.settings,
+            color: appTextMuted,
+            size: 22,
+          ),
+          onPressed: () {
+            unawaited(
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const SettingsScreen(),
+                ),
+              ),
+            );
+          },
         ),
       ],
     );
   }
 
+  Widget _buildHeader(BuildContext context, AppLayout layout) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final stackHeader = textScale > 1.15 && layout.width < 460;
+
+    final greeting = Consumer<AuthProvider>(
+      builder: (context, auth, child) {
+        final name = auth.currentUser?.displayName;
+        final firstName =
+            (name != null && name.isNotEmpty) ? name.split(' ').first : null;
+        final greetingText = firstName != null
+            ? '${_getGreeting()}, $firstName'
+            : _getGreeting();
+
+        return Text(
+          greetingText,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: layout.greetingFontSize,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+            letterSpacing: -0.5,
+          ),
+          softWrap: true,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        );
+      },
+    );
+
+    final actions = _buildHeaderActions(context);
+
+    if (stackHeader) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: actions,
+          ),
+          const SizedBox(height: 2),
+          greeting,
+        ],
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: greeting),
+        const SizedBox(width: 8),
+        actions,
+      ],
+    );
+  }
+
   Widget _buildSearchBar(AppLayout layout) {
-    return SizedBox(
-      height: layout.searchBarHeight,
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: layout.searchBarHeight),
       child: Consumer<LibraryProvider>(
         builder: (context, library, child) {
           return TextField(
@@ -863,7 +895,7 @@ class _HomeScreenState extends State<HomeScreen> {
               fillColor: appSurface,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
-                vertical: 8,
+                vertical: 10,
               ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -878,309 +910,364 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildCategoryPills(AppLayout layout) {
-    return SizedBox(
-      height: layout.chipHeight,
-      child: Consumer<LibraryProvider>(
-        builder: (context, library, child) {
-          const defaultCategories = [
-            'All',
-            'Receipts',
-            'Invoices',
-            'IDs',
-            'Taxes',
-            'Notes',
-            'Documents',
-          ];
-          final allCategories = [
-            ...defaultCategories,
-            ...library.sections.map((s) => s.name),
-          ];
-          return ListView.builder(
-            scrollDirection: Axis.horizontal,
-            itemCount: allCategories.length + 1,
-            itemBuilder: (context, index) {
-              if (index == allCategories.length) {
-                return GestureDetector(
-                  onTap: () async {
-                    unawaited(HapticFeedback.selectionClick());
-                    final auth = context.read<AuthProvider>();
-                    final name = await _showInputDialog('New Section Name');
-                    if (name != null && name.isNotEmpty) {
-                      await library.addSection(name);
-                      if (auth.isSignedIn) {
-                        final json = await library.exportStructureToJson();
-                        unawaited(
-                          auth.syncService.uploadStructureJson(json),
-                        );
-                      }
-                    }
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.only(left: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: appSurface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: appLine),
-                    ),
-                    child: const Center(
-                      child: Icon(
-                        Icons.add,
-                        color: appTextMuted,
-                        size: 16,
+    return Consumer<LibraryProvider>(
+      builder: (context, library, child) {
+        const defaultCategories = [
+          'All',
+          'Receipts',
+          'Invoices',
+          'IDs',
+          'Taxes',
+          'Notes',
+          'Documents',
+        ];
+        final allCategories = [
+          ...defaultCategories,
+          ...library.sections.map((s) => s.name),
+        ];
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var index = 0; index < allCategories.length; index++)
+                Builder(
+                  builder: (context) {
+                    final cat = allCategories[index];
+                    final isSelected = library.selectedCategory == cat;
+                    return GestureDetector(
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        library.setCategory(cat);
+                      },
+                      child: Container(
+                        margin: EdgeInsets.only(left: index == 0 ? 0 : 6),
+                        constraints:
+                            BoxConstraints(minHeight: layout.chipHeight),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected ? appAccent : appSurface,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          cat,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: GoogleFonts.inter(
+                            color: isSelected ? Colors.black : Colors.white,
+                            fontWeight:
+                                isSelected ? FontWeight.bold : FontWeight.w500,
+                            fontSize: 12,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                );
-              }
-
-              final cat = allCategories[index];
-              final isSelected = library.selectedCategory == cat;
-              return GestureDetector(
-                onTap: () {
+                    );
+                  },
+                ),
+              GestureDetector(
+                onTap: () async {
                   unawaited(HapticFeedback.selectionClick());
-                  library.setCategory(cat);
+                  final auth = context.read<AuthProvider>();
+                  final name = await _showInputDialog('New Section Name');
+                  if (name != null && name.isNotEmpty) {
+                    await library.addSection(name);
+                    if (auth.isSignedIn) {
+                      final json = await library.exportStructureToJson();
+                      unawaited(
+                        auth.syncService.uploadStructureJson(json),
+                      );
+                    }
+                  }
                 },
                 child: Container(
-                  margin: EdgeInsets.only(left: index == 0 ? 0 : 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: isSelected ? appAccent : appSurface,
-                    borderRadius: BorderRadius.circular(16),
+                  margin: const EdgeInsets.only(left: 6),
+                  constraints: BoxConstraints(minHeight: layout.chipHeight),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
                   ),
-                  child: Center(
-                    child: Text(
-                      cat,
-                      style: GoogleFonts.inter(
-                        color: isSelected ? Colors.black : Colors.white,
-                        fontWeight:
-                            isSelected ? FontWeight.bold : FontWeight.w500,
-                        fontSize: 12,
-                      ),
-                    ),
+                  decoration: BoxDecoration(
+                    color: appSurface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: appLine),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    Icons.add,
+                    color: appTextMuted,
+                    size: 16,
                   ),
                 ),
-              );
-            },
-          );
-        },
-      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
   Widget _buildSubfoldersAndSectionHeader(AppLayout layout) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     return Consumer<LibraryProvider>(
       builder: (context, library, child) {
         final isCategorySelected = library.selectedCategory != 'All';
-        return Column(
+        final headerTitle = Text(
+          isCategorySelected
+              ? (library.selectedSubfolder != null
+                  ? '${library.selectedCategory} / ${library.selectedSubfolder}'
+                  : library.selectedCategory)
+              : 'Recent Scans',
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: layout.sectionTitleFontSize,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+          softWrap: true,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        );
+
+        final headerActions = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (isCategorySelected) ...[
-              SizedBox(
-                height: layout.chipHeight,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: library.currentSubfolders.length + 1,
-                  itemBuilder: (context, index) {
-                    if (index == library.currentSubfolders.length) {
-                      return GestureDetector(
-                        onTap: () async {
-                          unawaited(HapticFeedback.selectionClick());
-                          final auth = context.read<AuthProvider>();
-                          final name =
-                              await _showInputDialog('New Folder Name');
-                          if (name != null && name.isNotEmpty) {
-                            await library.addSubfolder(name);
-                            if (auth.isSignedIn) {
-                              final json =
-                                  await library.exportStructureToJson();
-                              unawaited(
-                                auth.syncService.uploadStructureJson(json),
-                              );
-                            }
-                          }
-                        },
-                        child: Container(
-                          margin: const EdgeInsets.only(left: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: Colors.transparent,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: appLine),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.create_new_folder_outlined,
-                                color: appTextMuted,
-                                size: 15,
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 34,
+                  minHeight: 34,
+                ),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.document_scanner,
+                  color: appAccent,
+                  size: 19,
+                ),
+                onPressed: _startScan,
+                tooltip:
+                    'Scan to ${library.selectedSubfolder ?? library.selectedCategory}',
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 34,
+                  minHeight: 34,
+                ),
+                padding: EdgeInsets.zero,
+                icon: const Icon(
+                  Icons.photo_library,
+                  color: appAccent,
+                  size: 19,
+                ),
+                onPressed: _uploadFromGallery,
+                tooltip:
+                    'Upload to ${library.selectedSubfolder ?? library.selectedCategory}',
+              ),
+            ],
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(
+                minWidth: 34,
+                minHeight: 34,
+              ),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                _viewMode == ViewMode.stack
+                    ? Icons.view_agenda_rounded
+                    : _viewMode == ViewMode.grid
+                        ? Icons.grid_view_rounded
+                        : Icons.view_list_rounded,
+                color: appTextMuted,
+                size: 20,
+              ),
+              onPressed: () {
+                unawaited(HapticFeedback.lightImpact());
+                setState(() {
+                  if (_viewMode == ViewMode.stack) {
+                    _viewMode = ViewMode.grid;
+                  } else if (_viewMode == ViewMode.grid) {
+                    _viewMode = ViewMode.list;
+                  } else {
+                    _viewMode = ViewMode.stack;
+                  }
+                });
+              },
+            ),
+            if (library.documents.isNotEmpty)
+              TextButton(
+                onPressed: _toggleSelectionMode,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(
+                  _isSelectionMode ? 'Cancel' : 'Select',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: appAccent,
+                  ),
+                ),
+              ),
+          ],
+        );
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isCategorySelected) ...[
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var index = 0;
+                        index < library.currentSubfolders.length;
+                        index++)
+                      Builder(
+                        builder: (context) {
+                          final sub = library.currentSubfolders[index];
+                          final isSelected =
+                              library.selectedSubfolder == sub.name;
+                          return GestureDetector(
+                            onTap: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              library
+                                  .setSubfolder(isSelected ? null : sub.name);
+                            },
+                            child: Container(
+                              margin: EdgeInsets.only(left: index == 0 ? 0 : 6),
+                              constraints: BoxConstraints(
+                                minHeight: layout.chipHeight,
                               ),
-                              const SizedBox(width: 5),
-                              Text(
-                                'Add Folder',
-                                style: GoogleFonts.inter(
-                                  color: appTextMuted,
-                                  fontSize: 12,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? appAccent.withValues(alpha: 0.12)
+                                    : appPaper,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? appAccent
+                                      : Colors.transparent,
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }
-
-                    final sub = library.currentSubfolders[index];
-                    final isSelected = library.selectedSubfolder == sub.name;
-                    return GestureDetector(
-                      onTap: () {
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isSelected
+                                        ? Icons.folder
+                                        : Icons.folder_outlined,
+                                    color:
+                                        isSelected ? appAccent : appTextMuted,
+                                    size: 15,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    sub.name,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: GoogleFonts.inter(
+                                      color: isSelected
+                                          ? appAccent
+                                          : appBackground,
+                                      fontWeight: isSelected
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    GestureDetector(
+                      onTap: () async {
                         unawaited(HapticFeedback.selectionClick());
-                        library.setSubfolder(isSelected ? null : sub.name);
+                        final auth = context.read<AuthProvider>();
+                        final name = await _showInputDialog('New Folder Name');
+                        if (name != null && name.isNotEmpty) {
+                          await library.addSubfolder(name);
+                          if (auth.isSignedIn) {
+                            final json = await library.exportStructureToJson();
+                            unawaited(
+                              auth.syncService.uploadStructureJson(json),
+                            );
+                          }
+                        }
                       },
                       child: Container(
-                        margin: EdgeInsets.only(left: index == 0 ? 0 : 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        margin: const EdgeInsets.only(left: 6),
+                        constraints:
+                            BoxConstraints(minHeight: layout.chipHeight),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
-                          color: isSelected
-                              ? appAccent.withValues(alpha: 0.12)
-                              : appPaper,
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: isSelected ? appAccent : Colors.transparent,
-                          ),
+                          border: Border.all(color: appLine),
                         ),
                         child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              isSelected ? Icons.folder : Icons.folder_outlined,
-                              color: isSelected ? appAccent : appTextMuted,
+                            const Icon(
+                              Icons.create_new_folder_outlined,
+                              color: appTextMuted,
                               size: 15,
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              sub.name,
+                              'Add Folder',
+                              maxLines: 1,
+                              softWrap: false,
                               style: GoogleFonts.inter(
-                                color: isSelected ? appAccent : appBackground,
-                                fontWeight: isSelected
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
+                                color: appTextMuted,
                                 fontSize: 12,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
               ),
               SizedBox(height: layout.tightGap),
             ],
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    isCategorySelected
-                        ? (library.selectedSubfolder != null
-                            ? '${library.selectedCategory} / ${library.selectedSubfolder}'
-                            : library.selectedCategory)
-                        : 'Recent Scans',
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: layout.sectionTitleFontSize,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isCategorySelected) ...[
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(
-                          minWidth: 34,
-                          minHeight: 34,
-                        ),
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(
-                          Icons.document_scanner,
-                          color: appAccent,
-                          size: 19,
-                        ),
-                        onPressed: _startScan,
-                        tooltip:
-                            'Scan to ${library.selectedSubfolder ?? library.selectedCategory}',
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints(
-                          minWidth: 34,
-                          minHeight: 34,
-                        ),
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(
-                          Icons.photo_library,
-                          color: appAccent,
-                          size: 19,
-                        ),
-                        onPressed: _uploadFromGallery,
-                        tooltip:
-                            'Upload to ${library.selectedSubfolder ?? library.selectedCategory}',
-                      ),
-                    ],
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 34,
-                        minHeight: 34,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: Icon(
-                        _viewMode == ViewMode.stack
-                            ? Icons.view_agenda_rounded
-                            : _viewMode == ViewMode.grid
-                                ? Icons.grid_view_rounded
-                                : Icons.view_list_rounded,
-                        color: appTextMuted,
-                        size: 20,
-                      ),
-                      onPressed: () {
-                        unawaited(HapticFeedback.lightImpact());
-                        setState(() {
-                          if (_viewMode == ViewMode.stack) {
-                            _viewMode = ViewMode.grid;
-                          } else if (_viewMode == ViewMode.grid) {
-                            _viewMode = ViewMode.list;
-                          } else {
-                            _viewMode = ViewMode.stack;
-                          }
-                        });
-                      },
-                    ),
-                    if (library.documents.isNotEmpty)
-                      TextButton(
-                        onPressed: _toggleSelectionMode,
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          _isSelectionMode ? 'Cancel' : 'Select',
-                          style: GoogleFonts.inter(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: appAccent,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+            if (textScale > 1.15 && layout.width < 460)
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  headerTitle,
+                  headerActions,
+                ],
+              )
+            else
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(child: headerTitle),
+                  const SizedBox(width: 8),
+                  headerActions,
+                ],
+              ),
           ],
         );
       },
@@ -1214,13 +1301,14 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           }
           if (_viewMode == ViewMode.grid) {
+            final textScale = MediaQuery.textScalerOf(context).scale(1.0);
             return GridView.builder(
               padding: EdgeInsets.only(bottom: listBottomPadding),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: layout.gridColumns,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: layout.gridAspectRatio,
+                childAspectRatio: layout.gridAspectRatioForTextScale(textScale),
               ),
               itemCount: library.documents.length,
               itemBuilder: (context, index) {
@@ -1441,6 +1529,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: const Icon(Icons.delete, color: Colors.white),
                 label: Text(
                   'Delete (${_selectedDocs.length})',
+                  maxLines: 1,
+                  softWrap: false,
                   style: GoogleFonts.spaceGrotesk(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -1450,6 +1540,79 @@ class _HomeScreenState extends State<HomeScreen> {
             : null,
         floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       ),
+    );
+  }
+}
+
+class _TextInputDialog extends StatefulWidget {
+  final String title;
+  final String? initialValue;
+
+  const _TextInputDialog({required this.title, this.initialValue});
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, _controller.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: appSurface,
+      title: Text(
+        widget.title,
+        style: GoogleFonts.spaceGrotesk(color: Colors.white),
+      ),
+      content: TextField(
+        controller: _controller,
+        style: GoogleFonts.inter(color: Colors.white),
+        decoration: const InputDecoration(
+          focusedBorder: UnderlineInputBorder(
+            borderSide: BorderSide(color: appAccent),
+          ),
+        ),
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            'Cancel',
+            style: GoogleFonts.inter(color: appTextMuted),
+          ),
+        ),
+        TextButton(
+          onPressed: _submit,
+          child: Text(
+            'Save',
+            style: GoogleFonts.inter(
+              color: appAccent,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

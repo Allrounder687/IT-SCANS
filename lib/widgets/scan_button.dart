@@ -46,7 +46,9 @@ class ScanButton extends StatelessWidget {
             Flexible(
               child: Text(
                 'Scan document',
-                maxLines: 1,
+                softWrap: true,
+                maxLines: 2,
+                textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.spaceGrotesk(
                   fontSize: layout.isCompactHeight ? 17 : 18,
