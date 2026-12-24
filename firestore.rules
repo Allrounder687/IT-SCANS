@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function hasVerifiedEmail() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function ownsInbox(recipient) {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == recipient;
+    }
+
+    match /users/{recipient}/inbox/{entry} {
+      function isPrivateShare() {
+        let doc = request.resource.data;
+        return recipient.size() <= 254
+          && recipient == recipient.lower()
+          && recipient.matches('^[^@/[:space:]]+@[^@/[:space:]]+[.][^@/[:space:]]+$')
+          && doc.keys().hasAll([
+            'senderEmail', 'fileName', 'driveFileId', 'timestamp', 'fileSize', 'isRead'
+          ])
+          && doc.keys().hasOnly([
+            'senderEmail', 'fileName', 'driveFileId', 'timestamp', 'fileSize', 'isRead'
+          ])
+          && doc.senderEmail == request.auth.token.email
+          && doc.fileName is string
+          && doc.fileName.size() > 0
+          && doc.fileName.size() <= 512
+          && doc.driveFileId is string
+          && doc.driveFileId.matches('^[A-Za-z0-9_-]{1,200}$')
+          && doc.timestamp == request.time
+          && doc.fileSize is int
+          && doc.fileSize > 0
+          && doc.isRead == false;
+      }
+
+      allow create: if hasVerifiedEmail() && isPrivateShare();
+      allow get, list, delete: if ownsInbox(recipient);
+      allow update: if ownsInbox(recipient)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isRead'])
+        && request.resource.data.isRead == true;
+    }
+  }
+}
