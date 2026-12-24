@@ -2,7 +2,7 @@
 
 ▶️ [Watch IT-SCANS scan to PDF (no watermark)](https://youtu.be/q8yc3JfNA5A) — auto edge detection, auto enhance, multi-page PDF. A CamScanner alternative / Microsoft Lens alternative for Android, built solo in Flutter by an Indian solo dev.
 
-📱 Closed testing now: [join the IT-SCANS closed test on Google Play](https://play.google.com/apps/testing/com.syeds.itscans) (comment your Google email on the video first so you can be added to the tester list).
+📱 Closed testing now: Need access? Visit the [IT-SCANS tester thread on Reddit](https://www.reddit.com/r/SideProject/comments/1yri39o/itscans_i_built_a_document_scanner_app_because/) and send me a private message with the email you use for Google Play so I can add you to the tester list. Please don't post your email in a public comment. Already approved? [Join the IT-SCANS closed test on Google Play](https://play.google.com/apps/testing/com.syeds.itscans).
 
 🎬 More apps: [FaiXal Builds on YouTube](https://www.youtube.com/@FaiXalBuilds)
 
