@@ -7,6 +7,12 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.0.12] - 2026-12-24
+
+### Fixed
+- **Android Release Crash on Launch (R8 + AGP 9):** Added targeted ProGuard keep rules in [proguard-rules.pro](android/app/proguard-rules.pro) for `androidx.room.RoomDatabase` subclasses and `androidx.work.impl.WorkDatabase_Impl` `<init>()` constructors. Under AGP 9's strict R8 full mode (enabled in `v1.0.11+11`), Room 2.2.5 (pulled transitively by `google_mobile_ads` -> `play-services-ads` -> `work-runtime:2.7.0`) lost the reflective no-arg constructor, crashing immediately inside `androidx.startup.InitializationProvider` before Flutter launched (`googleads-mobile-flutter#1444`, `#1532`).
+- **Startup Guard:** Wrapped `MobileAds.instance.initialize()` in `lib/main.dart` with `try/catch` (matching `Firebase.initializeApp()`) so ad SDK initialization errors cannot abort startup before `runApp()`.
+
 ## [1.0.11] - 2026-12-23
 
 ### Changed

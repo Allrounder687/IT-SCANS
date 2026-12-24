@@ -14,6 +14,14 @@
 # flutter_pdfview JNI bindings (PdfiumCore / Shockwave)
 -keep class com.shockwave.** { *; }
 
+# Room / WorkManager (pulled transitively by google_mobile_ads / play-services-ads).
+# AGP 9 enables android.r8.strictFullModeForKeepRules by default, so Room 2.2.5's
+# class-only keep rule no longer preserves the no-arg constructor called via
+# reflection by androidx.startup.InitializationProvider on app launch
+# (see googleads-mobile-flutter#1444, #1532).
+-keepclassmembers class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
+
 # Google Play Core deferred components referenced optionally by Flutter embedding
 -dontwarn com.google.android.play.core.splitcompat.**
 -dontwarn com.google.android.play.core.splitinstall.**

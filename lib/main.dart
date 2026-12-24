@@ -46,7 +46,11 @@ Future<void> main() async {
   );
 
   if (Platform.isAndroid || Platform.isIOS) {
-    await MobileAds.instance.initialize();
+    try {
+      await MobileAds.instance.initialize();
+    } catch (e) {
+      debugPrint('MobileAds initialization failed: $e');
+    }
   }
 
   runApp(

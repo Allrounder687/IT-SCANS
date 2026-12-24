@@ -1,0 +1,3 @@
+v1.0.12+12:
+• Fixed an immediate crash on app launch caused by R8 removing WorkManager/Room's reflective constructor in release builds (Android 16 / AGP 9)
+• Guarded AdMob startup initialization so initialization errors cannot block app launch
