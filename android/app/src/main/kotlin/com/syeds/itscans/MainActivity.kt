@@ -1,14 +1,31 @@
 package com.syeds.itscans
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
 import android.provider.MediaStore
+import android.util.Log
+import androidx.core.app.ActivityCompat.startIntentSenderForResult
+import com.google.android.gms.common.GoogleApiAvailabilityLight
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,25 +35,53 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterFragmentActivity() {
     companion object {
+        private const val TAG = "ITSCANS_SCANNER"
         private const val CHANNEL = "com.syeds.itscans/platform"
         private const val PREFS_NAME = "itscans_native_recovery"
         private const val KEY_SCAN_IN_PROGRESS = "scan_in_progress"
+        private const val KEY_ACTIVE_SCAN_MODE = "active_scan_mode"
         private const val KEY_RECOVERED_SCANS = "recovered_scans"
 
         // Request codes used by flutter_doc_scanner for ML Kit Document Scanner
         private const val REQUEST_CODE_SCAN = 213312
         private const val REQUEST_CODE_SCAN_PDF = 216612
+
+        // Dedicated request code for IT-SCANS native ML Kit launcher
+        private const val REQUEST_CODE_NATIVE_SCAN_PDF = 217712
+
+        private const val MODULE_CHECK_TIMEOUT_MS = 8_000L
+        private const val MODULE_INSTALL_TIMEOUT_MS = 12_000L
     }
 
     private var wasRecreated = false
     private var activeScanHandledByDart = false
+    private var pendingScanResult: MethodChannel.Result? = null
+    private var pendingScanMode: String = "full"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeModuleInstallClient: com.google.android.gms.common.moduleinstall.ModuleInstallClient? = null
+    private var activeInstallListener: InstallStatusListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         wasRecreated = savedInstanceState != null
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        activeInstallListener?.let { listener ->
+            try {
+                activeModuleInstallClient?.unregisterListener(listener)
+            } catch (_: Exception) {
+                // Best-effort cleanup
+            }
+        }
+        activeInstallListener = null
+        activeModuleInstallClient = null
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -59,6 +104,14 @@ class MainActivity : FlutterFragmentActivity() {
                         .apply()
                     result.success(null)
                 }
+                "getScannerDiagnostics" -> {
+                    result.success(collectDiagnostics(call.argument<String>("scannerMode") ?: pendingScanMode))
+                }
+                "startDocumentScan" -> {
+                    val maxPages = (call.argument<Int>("maxPages") ?: 100).coerceAtLeast(1)
+                    val modeKey = call.argument<String>("scannerMode") ?: "full"
+                    startNativeDocumentScan(result, maxPages, modeKey)
+                }
                 "consumeRecoveredScans" -> {
                     val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     val raw = prefs.getString(KEY_RECOVERED_SCANS, "[]") ?: "[]"
@@ -76,7 +129,8 @@ class MainActivity : FlutterFragmentActivity() {
                         copyUriToPath(Uri.parse(uriString), File(destPath))
                         result.success(destPath)
                     } catch (e: Exception) {
-                        result.error("COPY_FAILED", e.message, null)
+                        Log.e(TAG, "copyUriToFile failed uri=$uriString dest=$destPath", e)
+                        result.error("COPY_FAILED", e.message, buildErrorDetails("copyUriToFile", pendingScanMode, e))
                     }
                 }
                 "saveToDownloads" -> {
@@ -91,6 +145,7 @@ class MainActivity : FlutterFragmentActivity() {
                         val savedLocation = saveFileToDownloads(File(sourcePath), fileName, mimeType)
                         result.success(savedLocation)
                     } catch (e: Exception) {
+                        Log.e(TAG, "saveToDownloads failed src=$sourcePath name=$fileName", e)
                         result.error("SAVE_FAILED", e.message, null)
                     }
                 }
@@ -99,48 +154,458 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun startNativeDocumentScan(result: MethodChannel.Result, maxPages: Int, modeKey: String) {
+        if (pendingScanResult != null) {
+            result.error(
+                "SCAN_IN_PROGRESS",
+                "Another scan is already running.",
+                collectDiagnostics(modeKey),
+            )
+            return
+        }
+
+        val scannerMode = when (modeKey) {
+            "base" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
+            "baseWithFilter" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
+            else -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
+        }
+
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(maxPages)
+            .setScannerMode(scannerMode)
+            .setResultFormats(
+                GmsDocumentScannerOptions.RESULT_FORMAT_PDF,
+                GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
+            )
+            .build()
+
+        val scanner = try {
+            GmsDocumentScanning.getClient(options)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to create GmsDocumentScanner client mode=$modeKey diag=${collectDiagnostics(modeKey)}", e)
+            result.error(
+                "SCAN_CLIENT_INIT_FAILED",
+                e.message ?: "Failed to initialize document scanner",
+                buildErrorDetails("initClient", modeKey, e),
+            )
+            return
+        }
+
+        pendingScanResult = result
+        pendingScanMode = modeKey
+        activeScanHandledByDart = true
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SCAN_IN_PROGRESS, true)
+            .putString(KEY_ACTIVE_SCAN_MODE, modeKey)
+            .apply()
+
+        Log.i(TAG, "Starting ML Kit scan mode=$modeKey maxPages=$maxPages diag=${collectDiagnostics(modeKey)}")
+        ensureModuleReadyThenLaunch(scanner, modeKey)
+    }
+
+    private fun ensureModuleReadyThenLaunch(scanner: GmsDocumentScanner, modeKey: String) {
+        val settled = AtomicBoolean(false)
+        val timeoutRunnable = Runnable {
+            if (settled.compareAndSet(false, true)) {
+                Log.w(TAG, "ModuleInstall availability check timed out mode=$modeKey; proceeding to launch")
+                launchScannerIntent(scanner, modeKey)
+            }
+        }
+        mainHandler.postDelayed(timeoutRunnable, MODULE_CHECK_TIMEOUT_MS)
+
+        try {
+            val moduleInstallClient = ModuleInstall.getClient(this)
+            moduleInstallClient.areModulesAvailable(scanner)
+                .addOnSuccessListener { response ->
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (!settled.compareAndSet(false, true)) return@addOnSuccessListener
+
+                    if (response.areModulesAvailable()) {
+                        Log.i(TAG, "ML Kit modules available for mode=$modeKey")
+                        launchScannerIntent(scanner, modeKey)
+                    } else {
+                        Log.w(TAG, "ML Kit modules missing for mode=$modeKey; requesting install")
+                        installModuleThenLaunch(moduleInstallClient, scanner, modeKey)
+                    }
+                }
+                .addOnFailureListener { e ->
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (!settled.compareAndSet(false, true)) return@addOnFailureListener
+                    Log.w(TAG, "ModuleInstall check failed mode=$modeKey; attempting direct launch: ${e.message}", e)
+                    launchScannerIntent(scanner, modeKey)
+                }
+        } catch (e: Exception) {
+            mainHandler.removeCallbacks(timeoutRunnable)
+            if (settled.compareAndSet(false, true)) {
+                Log.w(TAG, "ModuleInstall unavailable mode=$modeKey; attempting direct launch: ${e.message}", e)
+                launchScannerIntent(scanner, modeKey)
+            }
+        }
+    }
+
+    private fun installModuleThenLaunch(
+        moduleInstallClient: com.google.android.gms.common.moduleinstall.ModuleInstallClient,
+        scanner: GmsDocumentScanner,
+        modeKey: String,
+    ) {
+        val settled = AtomicBoolean(false)
+        var listenerRef: InstallStatusListener? = null
+
+        val timeoutRunnable = Runnable {
+            if (settled.compareAndSet(false, true)) {
+                listenerRef?.let { moduleInstallClient.unregisterListener(it) }
+                Log.w(TAG, "Module install timed out mode=$modeKey; falling back")
+                finishPendingScanWithError(
+                    "MODULE_UNAVAILABLE",
+                    "Document scanner module download timed out for mode=$modeKey",
+                    buildErrorDetails("moduleInstallTimeout", modeKey, null),
+                )
+            }
+        }
+
+        val listener = InstallStatusListener { update ->
+            val state = update.installState
+            Log.i(TAG, "Module install update mode=$modeKey state=$state errorCode=${update.errorCode}")
+            when (state) {
+                ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (settled.compareAndSet(false, true)) {
+                        listenerRef?.let { moduleInstallClient.unregisterListener(it) }
+                        launchScannerIntent(scanner, modeKey)
+                    }
+                }
+                ModuleInstallStatusUpdate.InstallState.STATE_FAILED,
+                ModuleInstallStatusUpdate.InstallState.STATE_CANCELED -> {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (settled.compareAndSet(false, true)) {
+                        listenerRef?.let { moduleInstallClient.unregisterListener(it) }
+                        finishPendingScanWithError(
+                            "MODULE_UNAVAILABLE",
+                            "Document scanner module install ended with state=$state errorCode=${update.errorCode}",
+                            buildErrorDetails("moduleInstallState_$state", modeKey, null).apply {
+                                put("moduleErrorCode", update.errorCode)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        listenerRef = listener
+        activeModuleInstallClient = moduleInstallClient
+        activeInstallListener = listener
+
+        mainHandler.postDelayed(timeoutRunnable, MODULE_INSTALL_TIMEOUT_MS)
+
+        val request = ModuleInstallRequest.newBuilder()
+            .addApi(scanner)
+            .setListener(listener)
+            .build()
+
+        moduleInstallClient.installModules(request)
+            .addOnSuccessListener { response ->
+                if (response.areModulesAlreadyInstalled()) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (settled.compareAndSet(false, true)) {
+                        moduleInstallClient.unregisterListener(listener)
+                        launchScannerIntent(scanner, modeKey)
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                mainHandler.removeCallbacks(timeoutRunnable)
+                if (settled.compareAndSet(false, true)) {
+                    moduleInstallClient.unregisterListener(listener)
+                    Log.e(TAG, "Module install request failed mode=$modeKey", e)
+                    finishPendingScanWithError(
+                        "MODULE_UNAVAILABLE",
+                        e.message ?: "Failed to install document scanner module",
+                        buildErrorDetails("moduleInstallFailed", modeKey, e),
+                    )
+                }
+            }
+    }
+
+    private fun launchScannerIntent(scanner: GmsDocumentScanner, modeKey: String) {
+        if (isFinishing || isDestroyed) {
+            finishPendingScanWithError(
+                "NO_ACTIVITY",
+                "Activity is finishing before scanner launch",
+                collectDiagnostics(modeKey),
+            )
+            return
+        }
+
+        scanner.getStartScanIntent(this)
+            .addOnSuccessListener { intentSender: IntentSender ->
+                try {
+                    startIntentSenderForResult(
+                        this,
+                        intentSender,
+                        REQUEST_CODE_NATIVE_SCAN_PDF,
+                        null,
+                        0,
+                        0,
+                        0,
+                        null,
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Unable to launch document scanner intent mode=$modeKey", e)
+                    finishPendingScanWithError(
+                        "SCAN_LAUNCH_FAILED",
+                        e.message ?: "Unable to launch document scanner",
+                        buildErrorDetails("launchIntent", modeKey, e),
+                    )
+                }
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "getStartScanIntent failed mode=$modeKey diag=${collectDiagnostics(modeKey)}", e)
+                finishPendingScanWithError(
+                    "SCAN_START_FAILED",
+                    e.message ?: "Unable to start document scanner",
+                    buildErrorDetails("getStartScanIntent", modeKey, e),
+                )
+            }
+    }
+
+    private fun finishPendingScanWithSuccess(payload: Any?) {
+        clearScanInProgressFlag()
+        activeScanHandledByDart = false
+        val pending = pendingScanResult
+        pendingScanResult = null
+        pending?.success(payload)
+    }
+
+    private fun finishPendingScanWithError(
+        code: String,
+        message: String,
+        details: Map<String, Any?>,
+    ) {
+        clearScanInProgressFlag()
+        activeScanHandledByDart = false
+        val pending = pendingScanResult
+        pendingScanResult = null
+        pending?.error(code, message, details)
+    }
+
+    private fun clearScanInProgressFlag() {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SCAN_IN_PROGRESS, false)
+            .apply()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val scanPendingFromPreviousProcess = prefs.getBoolean(KEY_SCAN_IN_PROGRESS, false)
+        val storedMode = prefs.getString(KEY_ACTIVE_SCAN_MODE, pendingScanMode) ?: "full"
+
+        if (requestCode == REQUEST_CODE_NATIVE_SCAN_PDF) {
+            if (pendingScanResult != null) {
+                handleNativeScanResult(resultCode, data, pendingScanMode)
+                super.onActivityResult(requestCode, resultCode, data)
+                return
+            }
+            if ((wasRecreated || !activeScanHandledByDart) && scanPendingFromPreviousProcess) {
+                clearScanInProgressFlag()
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    recoverMlKitResult(data, storedMode)
+                } else {
+                    Log.w(TAG, "Recreated native scan ended resultCode=$resultCode mode=$storedMode")
+                }
+            }
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+
         val isMlKitScanCode = requestCode == REQUEST_CODE_SCAN || requestCode == REQUEST_CODE_SCAN_PDF
 
         // If Android killed or recreated the Activity while ML Kit was open,
         // FlutterDocScannerPlugin lost its pendingResult and will drop the result.
-        // Recover the PDF directly into app storage so the scan is never lost.
+        // Recover the PDF (or fallback page image) directly into app storage so the scan is never lost.
         if (isMlKitScanCode && (wasRecreated || !activeScanHandledByDart) && scanPendingFromPreviousProcess) {
-            prefs.edit().putBoolean(KEY_SCAN_IN_PROGRESS, false).apply()
+            clearScanInProgressFlag()
             if (resultCode == Activity.RESULT_OK && data != null) {
-                recoverMlKitResult(data)
+                recoverMlKitResult(data, storedMode)
             }
         }
 
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    private fun recoverMlKitResult(data: Intent) {
+    private fun handleNativeScanResult(resultCode: Int, data: Intent?, modeKey: String) {
+        when (resultCode) {
+            Activity.RESULT_OK -> {
+                try {
+                    val scanResult = data?.let { GmsDocumentScanningResult.fromActivityResultIntent(it) }
+                    if (scanResult == null) {
+                        val extraKeys = data?.extras?.keySet()?.joinToString(",") ?: "none"
+                        Log.e(TAG, "RESULT_OK with null GmsDocumentScanningResult mode=$modeKey extras=$extraKeys")
+                        finishPendingScanWithError(
+                            "SCAN_RESULT_EMPTY",
+                            "Scanner returned no document result",
+                            buildErrorDetails("nullScanResult", modeKey, null).apply {
+                                put("extraKeys", extraKeys)
+                            },
+                        )
+                        return
+                    }
+
+                    val pdf = scanResult.pdf
+                    if (pdf != null && pdf.uri.toString().isNotEmpty()) {
+                        Log.i(TAG, "Scan succeeded mode=$modeKey pages=${pdf.pageCount} uri=${pdf.uri}")
+                        finishPendingScanWithSuccess(
+                            mapOf(
+                                "pdfUri" to pdf.uri.toString(),
+                                "pageCount" to pdf.pageCount.coerceAtLeast(1),
+                                "scannerMode" to modeKey,
+                                "fellBackFromPdf" to false,
+                            ),
+                        )
+                        return
+                    }
+
+                    // Fallback: if PDF generation failed or was omitted, preserve returned page image(s).
+                    val pages = scanResult.pages
+                    val firstImageUri = pages?.firstOrNull()?.imageUri?.toString()
+                    if (!firstImageUri.isNullOrEmpty()) {
+                        val allImageUris = pages.mapNotNull { it.imageUri?.toString() }.filter { it.isNotEmpty() }
+                        Log.w(TAG, "PDF result missing; falling back to ${allImageUris.size} page image(s) mode=$modeKey")
+                        finishPendingScanWithSuccess(
+                            mapOf(
+                                "pdfUri" to "",
+                                "imageUris" to allImageUris,
+                                "pageCount" to allImageUris.size.coerceAtLeast(1),
+                                "scannerMode" to modeKey,
+                                "fellBackFromPdf" to true,
+                            ),
+                        )
+                        return
+                    }
+
+                    Log.e(TAG, "RESULT_OK with neither PDF nor page images mode=$modeKey")
+                    finishPendingScanWithError(
+                        "SCAN_RESULT_EMPTY",
+                        "Scanner returned neither PDF nor page images",
+                        buildErrorDetails("emptyPdfAndPages", modeKey, null),
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Exception parsing scan result mode=$modeKey", e)
+                    finishPendingScanWithError(
+                        "SCAN_RESULT_PARSE_FAILED",
+                        e.message ?: "Failed to parse scan result",
+                        buildErrorDetails("parseResult", modeKey, e),
+                    )
+                }
+            }
+
+            Activity.RESULT_CANCELED -> {
+                Log.i(TAG, "Scan canceled or dismissed by user/GMS UI mode=$modeKey")
+                finishPendingScanWithSuccess(null)
+            }
+
+            else -> {
+                val extraKeys = data?.extras?.keySet()?.joinToString(",") ?: "none"
+                Log.e(TAG, "Scan failed with unexpected resultCode=$resultCode mode=$modeKey extras=$extraKeys")
+                finishPendingScanWithError(
+                    "SCAN_FAILED",
+                    "Document scanner exited with resultCode=$resultCode",
+                    buildErrorDetails("resultCode_$resultCode", modeKey, null).apply {
+                        put("resultCode", resultCode)
+                        put("extraKeys", extraKeys)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun recoverMlKitResult(data: Intent, modeKey: String) {
         try {
-            val pdf = GmsDocumentScanningResult.fromActivityResultIntent(data)?.pdf ?: return
+            val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(data) ?: run {
+                Log.w(TAG, "recoverMlKitResult: null GmsDocumentScanningResult mode=$modeKey")
+                return
+            }
             val scansDir = File(filesDir, "scans")
             if (!scansDir.exists()) {
                 scansDir.mkdirs()
             }
             val timestamp = System.currentTimeMillis()
-            val destFile = File(scansDir, "scan_$timestamp.pdf")
-            copyUriToPath(pdf.uri, destFile)
+            val pdf = scanResult.pdf
+            val destFile: File
+            val pageCount: Int
+            if (pdf != null) {
+                destFile = File(scansDir, "scan_$timestamp.pdf")
+                copyUriToPath(pdf.uri, destFile)
+                pageCount = pdf.pageCount.coerceAtLeast(1)
+            } else {
+                val firstPage = scanResult.pages?.firstOrNull() ?: return
+                destFile = File(scansDir, "scan_$timestamp.jpg")
+                copyUriToPath(firstPage.imageUri, destFile)
+                pageCount = (scanResult.pages?.size ?: 1).coerceAtLeast(1)
+            }
 
             val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existingRaw = prefs.getString(KEY_RECOVERED_SCANS, "[]") ?: "[]"
             val array = JSONArray(existingRaw)
             val item = JSONObject().apply {
                 put("filePath", destFile.absolutePath)
-                put("pageCount", pdf.pageCount.coerceAtLeast(1))
+                put("pageCount", pageCount)
                 put("timestamp", timestamp)
             }
             array.put(item)
             prefs.edit().putString(KEY_RECOVERED_SCANS, array.toString()).apply()
-        } catch (_: Exception) {
-            // Best-effort recovery; never crash Activity startup
+            Log.i(TAG, "Recovered scan after Activity recreation path=${destFile.absolutePath} pages=$pageCount")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to recover ML Kit scan result mode=$modeKey", e)
         }
+    }
+
+    private fun collectDiagnostics(modeKey: String): MutableMap<String, Any?> {
+        val map = mutableMapOf<String, Any?>()
+        map["scannerMode"] = modeKey
+        map["device"] = "${Build.MANUFACTURER} ${Build.MODEL}"
+        map["androidSdk"] = Build.VERSION.SDK_INT
+        map["androidRelease"] = Build.VERSION.RELEASE
+        map["gmsVersion"] = try {
+            GoogleApiAvailabilityLight.getInstance().getApkVersion(applicationContext)
+        } catch (_: Exception) {
+            -1
+        }
+        try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                map["availMemMb"] = memInfo.availMem / (1024 * 1024)
+                map["totalMemMb"] = memInfo.totalMem / (1024 * 1024)
+                map["lowMemory"] = memInfo.lowMemory
+            }
+        } catch (_: Exception) {
+            // Best-effort diagnostics
+        }
+        try {
+            val stat = StatFs(filesDir.absolutePath)
+            map["freeStorageMb"] = (stat.availableBlocksLong * stat.blockSizeLong) / (1024 * 1024)
+        } catch (_: Exception) {
+            // Best-effort diagnostics
+        }
+        return map
+    }
+
+    private fun buildErrorDetails(stage: String, modeKey: String, error: Throwable?): MutableMap<String, Any?> {
+        val details = collectDiagnostics(modeKey)
+        details["stage"] = stage
+        if (error != null) {
+            details["exceptionType"] = error.javaClass.name
+            details["errorMessage"] = error.message ?: error.localizedMessage ?: ""
+            details["stackTrace"] = Log.getStackTraceString(error).take(2000)
+            when (error) {
+                is MlKitException -> details["mlkitErrorCode"] = error.errorCode
+                is ApiException -> details["gmsStatusCode"] = error.statusCode
+            }
+        }
+        return details
     }
 
     private fun copyUriToPath(uri: Uri, destFile: File) {

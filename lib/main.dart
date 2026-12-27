@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -46,11 +47,13 @@ Future<void> main() async {
   );
 
   if (Platform.isAndroid || Platform.isIOS) {
-    try {
-      await MobileAds.instance.initialize();
-    } catch (e) {
-      debugPrint('MobileAds initialization failed: $e');
-    }
+    unawaited(() async {
+      try {
+        await MobileAds.instance.initialize();
+      } catch (e) {
+        debugPrint('MobileAds initialization failed: $e');
+      }
+    }());
   }
 
   runApp(

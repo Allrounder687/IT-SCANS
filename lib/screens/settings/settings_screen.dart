@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -12,8 +13,11 @@ import '../../core/theme.dart';
 import '../../providers/accessibility_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/library_provider.dart';
+import '../../providers/monetization_provider.dart';
+import '../../services/scanner_service.dart';
 import '../../services/update_service.dart';
 import '../../widgets/biometric_wrapper.dart';
+import '../paywall/paywall_screen.dart';
 import 'cloud_management_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -48,7 +52,11 @@ class SettingsScreen extends StatelessWidget {
               vertical: layout.sectionGap,
             ),
             children: [
+              _buildPlanCard(context),
+              SizedBox(height: layout.sectionGap),
               _buildStorageCard(context, library),
+              SizedBox(height: layout.sectionGap),
+              const _ScannerModeCard(),
               SizedBox(height: layout.sectionGap),
               _buildAppearanceCard(context),
               SizedBox(height: layout.sectionGap),
@@ -78,6 +86,67 @@ class SettingsScreen extends StatelessWidget {
           children: children,
         ),
       ),
+    );
+  }
+
+  Widget _buildPlanCard(BuildContext context) {
+    return Consumer<MonetizationProvider>(
+      builder: (context, monetization, child) {
+        final String status;
+        if (monetization.isPremium) {
+          status = 'Pro Unlocked • Unlimited & ad-free';
+        } else if (monetization.isAdSupported) {
+          status = 'Ad-Supported • Unlimited scans';
+        } else {
+          final remaining = monetization.remainingFreeScans.clamp(0, 999999);
+          status = 'Free Plan • $remaining scan${remaining == 1 ? '' : 's'} left';
+        }
+        return _buildCard(
+          children: [
+            ListTile(
+              leading: CircleAvatar(
+                backgroundColor: appAccent.withValues(alpha: 0.14),
+                child: Icon(
+                  monetization.isPremium
+                      ? Icons.verified_rounded
+                      : Icons.workspace_premium_rounded,
+                  color: appAccent,
+                ),
+              ),
+              title: Text(
+                'IT SCANS Pro',
+                style: GoogleFonts.spaceGrotesk(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              subtitle: Text(
+                status,
+                style: GoogleFonts.inter(color: appTextMuted, fontSize: 13),
+              ),
+              trailing: TextButton(
+                onPressed: () {
+                  unawaited(
+                    Navigator.push(
+                      context,
+                      AppPageRoute(
+                        builder: (_) => const PaywallScreen(),
+                      ),
+                    ),
+                  );
+                },
+                child: Text(
+                  monetization.isPremium ? 'Manage' : 'Upgrade',
+                  style: GoogleFonts.inter(
+                    color: appAccent,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -151,42 +220,50 @@ class SettingsScreen extends StatelessWidget {
               activeTrackColor: appAccent.withValues(alpha: 0.5),
               activeThumbColor: appAccent,
             ),
-            if (accessibility.isLargeTextEnabled)
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Text(
-                      'A',
-                      style: GoogleFonts.inter(
-                        color: appTextMuted,
-                        fontSize: 14,
+            AnimatedSize(
+              duration: AppMotion.normal,
+              curve: AppMotion.enter,
+              child: accessibility.isLargeTextEnabled
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
                       ),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: accessibility.textScaleFactor.clamp(1.1, 1.75),
-                        min: 1.1,
-                        max: 1.75,
-                        divisions: 6,
-                        activeColor: appAccent,
-                        inactiveColor: appBackground,
-                        onChanged: (val) =>
-                            accessibility.setTextScaleFactor(val),
+                      child: Row(
+                        children: [
+                          Text(
+                            'A',
+                            style: GoogleFonts.inter(
+                              color: appTextMuted,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: accessibility.textScaleFactor
+                                  .clamp(1.1, 1.75),
+                              min: 1.1,
+                              max: 1.75,
+                              divisions: 6,
+                              activeColor: appAccent,
+                              inactiveColor: appBackground,
+                              onChanged: (val) =>
+                                  accessibility.setTextScaleFactor(val),
+                            ),
+                          ),
+                          Text(
+                            'A',
+                            style: GoogleFonts.inter(
+                              color: Colors.white,
+                              fontSize: 24,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    Text(
-                      'A',
-                      style: GoogleFonts.inter(
-                        color: Colors.white,
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
         );
       },
@@ -290,7 +367,7 @@ class SettingsScreen extends StatelessWidget {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
+                AppPageRoute(
                   builder: (_) => const CloudManagementScreen(),
                 ),
               );
@@ -669,58 +746,293 @@ class _SecurityCardState extends State<_SecurityCard> {
               activeTrackColor: appAccent.withValues(alpha: 0.5),
               activeThumbColor: appAccent,
             ),
-            if (_requireBiometrics) ...[
-              const Divider(color: appLine, height: 1),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Require lock after:',
-                      style: GoogleFonts.inter(
-                        color: Colors.white,
-                        fontSize: 14,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: SegmentedButton<int>(
-                        style: ButtonStyle(
-                          backgroundColor: WidgetStateProperty.resolveWith(
-                            (states) => states.contains(WidgetState.selected)
-                                ? appAccent
-                                : appBackground,
-                          ),
-                          foregroundColor: WidgetStateProperty.resolveWith(
-                            (states) => states.contains(WidgetState.selected)
-                                ? Colors.black
-                                : Colors.white,
-                          ),
-                          side: const WidgetStatePropertyAll(
-                            BorderSide(color: appLine),
+            AnimatedSize(
+              duration: AppMotion.normal,
+              curve: AppMotion.enter,
+              child: _requireBiometrics
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Divider(color: appLine, height: 1),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Require lock after:',
+                                style: GoogleFonts.inter(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: SegmentedButton<int>(
+                                  style: ButtonStyle(
+                                    backgroundColor:
+                                        WidgetStateProperty.resolveWith(
+                                      (states) =>
+                                          states.contains(WidgetState.selected)
+                                              ? appAccent
+                                              : appBackground,
+                                    ),
+                                    foregroundColor:
+                                        WidgetStateProperty.resolveWith(
+                                      (states) =>
+                                          states.contains(WidgetState.selected)
+                                              ? Colors.black
+                                              : Colors.white,
+                                    ),
+                                    side: const WidgetStatePropertyAll(
+                                      BorderSide(color: appLine),
+                                    ),
+                                  ),
+                                  segments: const [
+                                    ButtonSegment<int>(
+                                      value: 0,
+                                      label: Text('Immediately'),
+                                    ),
+                                    ButtonSegment<int>(
+                                      value: 60,
+                                      label: Text('1 Min'),
+                                    ),
+                                    ButtonSegment<int>(
+                                      value: 300,
+                                      label: Text('5 Min'),
+                                    ),
+                                  ],
+                                  selected: {_delaySeconds},
+                                  onSelectionChanged: (Set<int> newSelection) {
+                                    unawaited(_setDelay(newSelection.first));
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        segments: const [
-                          ButtonSegment<int>(
-                            value: 0,
-                            label: Text('Immediately'),
-                          ),
-                          ButtonSegment<int>(value: 60, label: Text('1 Min')),
-                          ButtonSegment<int>(value: 300, label: Text('5 Min')),
-                        ],
-                        selected: {_delaySeconds},
-                        onSelectionChanged: (Set<int> newSelection) {
-                          unawaited(_setDelay(newSelection.first));
-                        },
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScannerModeCard extends StatefulWidget {
+  const _ScannerModeCard();
+
+  @override
+  State<_ScannerModeCard> createState() => _ScannerModeCardState();
+}
+
+class _ScannerModeCardState extends State<_ScannerModeCard> {
+  ScannerMode _mode = ScannerMode.full;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadMode());
+  }
+
+  Future<void> _loadMode() async {
+    final mode = await ScannerService.getPreferredMode();
+    if (!mounted) return;
+    setState(() => _mode = mode);
+  }
+
+  Future<void> _selectMode(ScannerMode mode) async {
+    await ScannerService.setPreferredMode(mode);
+    if (!mounted) return;
+    setState(() => _mode = mode);
+  }
+
+  String _descriptionFor(ScannerMode mode) {
+    switch (mode) {
+      case ScannerMode.full:
+        return 'Filters + shadow & stain removal (auto-falls back if unavailable)';
+      case ScannerMode.baseWithFilter:
+        return 'Basic filters without heavy ML cleanup (recommended if filters error)';
+      case ScannerMode.base:
+        return 'Original image with crop & rotate only (skips all filter processing)';
+    }
+  }
+
+  Future<void> _showDiagnosticLogs() async {
+    final logs = await ScannerService.getDiagnosticLogs();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: appSurface,
+        title: Text(
+          'Scanner Diagnostics',
+          style: GoogleFonts.spaceGrotesk(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: logs.isEmpty
+              ? Text(
+                  'No scanner errors logged yet.',
+                  style: GoogleFonts.inter(color: appTextMuted),
+                )
+              : SingleChildScrollView(
+                  child: SelectableText(
+                    logs.join('\n\n'),
+                    style: GoogleFonts.jetBrainsMono(
+                      color: Colors.white70,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+        ),
+        actions: [
+          if (logs.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await ScannerService.clearDiagnosticLogs();
+                if (context.mounted) Navigator.pop(context);
+              },
+              child: Text(
+                'Clear',
+                style: GoogleFonts.inter(color: Colors.redAccent),
+              ),
+            ),
+          if (logs.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: logs.join('\n\n')),
+                );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Scanner logs copied',
+                        style: GoogleFonts.inter(),
                       ),
                     ),
-                  ],
+                  );
+                }
+              },
+              child: Text(
+                'Copy',
+                style: GoogleFonts.inter(color: appAccent),
+              ),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              'Close',
+              style: GoogleFonts.inter(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: appSurface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: appLine),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: appBackground,
+                child: Icon(Icons.tune, color: appAccent),
+              ),
+              title: Text(
+                'Scanner Filter Mode',
+                style: GoogleFonts.spaceGrotesk(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
                 ),
               ),
-            ],
+              subtitle: Text(
+                _descriptionFor(_mode),
+                style: GoogleFonts.inter(color: appTextMuted, fontSize: 13),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<ScannerMode>(
+                  style: ButtonStyle(
+                    backgroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? appAccent
+                          : appBackground,
+                    ),
+                    foregroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? Colors.black
+                          : Colors.white,
+                    ),
+                    side: const WidgetStatePropertyAll(
+                      BorderSide(color: appLine),
+                    ),
+                  ),
+                  segments: const [
+                    ButtonSegment<ScannerMode>(
+                      value: ScannerMode.full,
+                      label: Text('Full'),
+                    ),
+                    ButtonSegment<ScannerMode>(
+                      value: ScannerMode.baseWithFilter,
+                      label: Text('Basic'),
+                    ),
+                    ButtonSegment<ScannerMode>(
+                      value: ScannerMode.base,
+                      label: Text('Original'),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (selection) {
+                    unawaited(_selectMode(selection.first));
+                  },
+                ),
+              ),
+            ),
+            const Divider(color: appLine, height: 1),
+            ListTile(
+              leading: const Icon(
+                Icons.bug_report_outlined,
+                color: appTextMuted,
+              ),
+              title: Text(
+                'Scanner Diagnostics',
+                style: GoogleFonts.spaceGrotesk(
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
+                ),
+              ),
+              subtitle: Text(
+                'View or copy recent scanner error logs',
+                style: GoogleFonts.inter(color: appTextMuted, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right, color: appTextMuted),
+              onTap: _showDiagnosticLogs,
+            ),
           ],
         ),
       ),

@@ -133,6 +133,7 @@ void main() {
 
     expect(find.byType(Scaffold), findsWidgets);
     expect(find.text('Scan document'), findsOneWidget);
+    expect(find.text('No documents yet'), findsOneWidget);
     expect(find.text('Recent Scans'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

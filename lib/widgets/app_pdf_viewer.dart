@@ -32,6 +32,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
   bool _loadingThumbnail = false;
   int _currentPage = 1;
   int _totalPages = 0;
+  String? _viewerError;
 
   bool get _isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -62,6 +63,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
       _cachedThumbnailFile = null;
       _currentPage = 1;
       _totalPages = 0;
+      _viewerError = null;
       _initViewer();
     }
   }
@@ -221,6 +223,44 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
       );
     }
 
+    if (_viewerError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.picture_as_pdf_outlined,
+                color: appTextMuted,
+                size: 40,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Preview unavailable',
+                style: GoogleFonts.spaceGrotesk(
+                  color: appBackground,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _viewerError!,
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(
+                  color: Colors.black54,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Stack(
       children: [
         PDFView(
@@ -237,6 +277,19 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
             if (mounted && pages != null) {
               setState(() => _totalPages = pages);
             }
+          },
+          onError: (error) {
+            debugPrint(
+              '[ITSCANS_PDF] PDFView onError path=${widget.filePath}: $error',
+            );
+            if (mounted) {
+              setState(() => _viewerError = error.toString());
+            }
+          },
+          onPageError: (page, error) {
+            debugPrint(
+              '[ITSCANS_PDF] PDFView onPageError page=$page path=${widget.filePath}: $error',
+            );
           },
           onPageChanged: (page, total) {
             if (mounted && page != null) {

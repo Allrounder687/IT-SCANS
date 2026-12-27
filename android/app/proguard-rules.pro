@@ -14,6 +14,11 @@
 # flutter_pdfview JNI bindings (PdfiumCore / Shockwave)
 -keep class com.shockwave.** { *; }
 
+# ML Kit Document Scanner (play-services-mlkit-document-scanner:16.0.0 ships no consumer proguard.txt)
+-keep class com.google.mlkit.vision.documentscanner.** { *; }
+-keep interface com.google.mlkit.vision.documentscanner.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_document_scanner.** { *; }
+
 # Room / WorkManager (pulled transitively by google_mobile_ads / play-services-ads).
 # AGP 9 enables android.r8.strictFullModeForKeepRules by default, so Room 2.2.5's
 # class-only keep rule no longer preserves the no-arg constructor called via

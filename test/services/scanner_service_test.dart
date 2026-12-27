@@ -7,14 +7,34 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeScannerAdapter implements DocumentScannerAdapter {
   int? capturedMaxPages;
+  final List<ScannerMode> requestedModes = [];
   PdfScanResult? resultToReturn;
+  final Future<RawScanResult?> Function(int maxPages, ScannerMode mode)?
+      onScanWithMode;
 
-  _FakeScannerAdapter({this.resultToReturn});
+  _FakeScannerAdapter({this.resultToReturn, this.onScanWithMode});
 
   @override
   Future<PdfScanResult?> scanAsPdf({required int maxPages}) async {
     capturedMaxPages = maxPages;
     return resultToReturn;
+  }
+
+  @override
+  Future<RawScanResult?> scanWithMode({
+    required int maxPages,
+    required ScannerMode mode,
+  }) async {
+    capturedMaxPages = maxPages;
+    requestedModes.add(mode);
+    if (onScanWithMode != null) {
+      return onScanWithMode!(maxPages, mode);
+    }
+    if (resultToReturn == null) return null;
+    return RawScanResult(
+      pdfUri: resultToReturn!.pdfUri,
+      pageCount: resultToReturn!.pageCount,
+    );
   }
 }
 
@@ -102,15 +122,147 @@ void main() {
     expect(doc!.pageCount, 12);
   });
 
-  test('returns null when user cancels scanning', () async {
+  test('returns null without retrying fallback modes when user cancels',
+      () async {
     final adapter = _FakeScannerAdapter(resultToReturn: null);
     final service = ScannerService(
       scanner: adapter,
       saveDirectoryProvider: () async => saveDir,
     );
 
-    final doc = await service.scan();
+    final outcome = await service.scanWithDetails();
 
-    expect(doc, isNull);
+    expect(outcome, isNull);
+    expect(adapter.requestedModes, equals([ScannerMode.full]));
+  });
+
+  test('falls back full -> baseWithFilter -> base and logs diagnostics',
+      () async {
+    final sourcePdf = File(p.join(cacheDir.path, 'fallback.pdf'))
+      ..writeAsBytesSync([1, 2, 3]);
+    final adapter = _FakeScannerAdapter(
+      onScanWithMode: (_, mode) async {
+        if (mode == ScannerMode.full || mode == ScannerMode.baseWithFilter) {
+          throw ScannerFailureException(
+            code: 'MODULE_UNAVAILABLE',
+            message: 'Filter module failed for ${mode.key}',
+            diagnostics: {
+              'scannerMode': mode.key,
+              'mlkitErrorCode': 14,
+              'gmsVersion': 250000000,
+              'device': 'samsung SM-M346B',
+            },
+          );
+        }
+        return RawScanResult(pdfUri: sourcePdf.path, pageCount: 2);
+      },
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+
+    final outcome = await service.scanWithDetails();
+
+    expect(outcome, isNotNull);
+    expect(
+      adapter.requestedModes,
+      equals([
+        ScannerMode.full,
+        ScannerMode.baseWithFilter,
+        ScannerMode.base,
+      ]),
+    );
+    expect(outcome!.requestedMode, ScannerMode.full);
+    expect(outcome.usedMode, ScannerMode.base);
+    expect(outcome.didFallback, isTrue);
+    expect(outcome.fallbackNotice, isNotNull);
+    expect(await File(outcome.document.filePath).exists(), isTrue);
+
+    final logs = await ScannerService.getDiagnosticLogs();
+    expect(logs.length, greaterThanOrEqualTo(3));
+    expect(logs.any((l) => l.contains('MODULE_UNAVAILABLE')), isTrue);
+    expect(logs.any((l) => l.contains('SM-M346B')), isTrue);
+  });
+
+  test('recovers original page image when PDF output is empty', () async {
+    final sourceImg = File(p.join(cacheDir.path, 'page1.jpg'))
+      ..writeAsBytesSync([0xFF, 0xD8, 0xFF]);
+    final adapter = _FakeScannerAdapter(
+      onScanWithMode: (_, __) async => RawScanResult(
+        pdfUri: '',
+        imageUris: [sourceImg.path],
+        pageCount: 1,
+        fellBackFromPdf: true,
+      ),
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+
+    final outcome = await service.scanWithDetails();
+
+    expect(outcome, isNotNull);
+    expect(outcome!.fellBackFromPdf, isTrue);
+    expect(outcome.didFallback, isTrue);
+    expect(outcome.document.filePath.endsWith('.jpg'), isTrue);
+    expect(await File(outcome.document.filePath).exists(), isTrue);
+  });
+
+  test('throws structured ScannerFailureException if all modes fail', () async {
+    final adapter = _FakeScannerAdapter(
+      onScanWithMode: (_, mode) async {
+        throw ScannerFailureException(
+          code: 'SCAN_START_FAILED',
+          message: 'Play Services failed on ${mode.key}',
+          diagnostics: {'scannerMode': mode.key, 'mlkitErrorCode': 13},
+        );
+      },
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+
+    await expectLater(
+      () => service.scanWithDetails(),
+      throwsA(
+        isA<ScannerFailureException>()
+            .having((e) => e.code, 'code', 'SCAN_START_FAILED')
+            .having(
+              (e) => e.formattedSummary,
+              'summary',
+              contains('mlkitCode=13'),
+            ),
+      ),
+    );
+    expect(
+      adapter.requestedModes,
+      equals([
+        ScannerMode.full,
+        ScannerMode.baseWithFilter,
+        ScannerMode.base,
+      ]),
+    );
+  });
+
+  test('persists preferred scanner mode and caps diagnostic ring buffer',
+      () async {
+    await ScannerService.setPreferredMode(ScannerMode.baseWithFilter);
+    expect(
+      await ScannerService.getPreferredMode(),
+      ScannerMode.baseWithFilter,
+    );
+
+    for (var i = 0; i < ScannerService.maxDiagnosticLogEntries + 5; i++) {
+      await ScannerService.recordDiagnosticLog('evt_$i');
+    }
+    final logs = await ScannerService.getDiagnosticLogs();
+    expect(logs.length, ScannerService.maxDiagnosticLogEntries);
+    expect(
+      logs.first,
+      contains('evt_${ScannerService.maxDiagnosticLogEntries + 4}'),
+    );
   });
 }

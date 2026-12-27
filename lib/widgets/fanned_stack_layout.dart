@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../core/responsive.dart';
 import '../core/theme.dart';
 import '../models/scan_document.dart';
@@ -50,9 +50,7 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
   void _toggleFanned() {
     if (widget.isSelectionMode) return;
     unawaited(HapticFeedback.selectionClick());
-    setState(() {
-      _isFanned = !_isFanned;
-    });
+    setState(() => _isFanned = !_isFanned);
   }
 
   Widget _buildCard(ScanDocument doc) {
@@ -75,9 +73,7 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
           widget.onRename(doc);
         }
       },
-      onDelete: () {
-        widget.onDelete(doc.id);
-      },
+      onDelete: () => widget.onDelete(doc.id),
       onAutoName: () {
         if (!widget.isSelectionMode) {
           widget.onAutoName(doc);
@@ -91,9 +87,15 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
     if (widget.documents.isEmpty) return const SizedBox.shrink();
 
     final layout = AppLayout.of(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = disableAnimations ? Duration.zero : AppMotion.normal;
 
     if (!_isFanned) {
       return ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(480),
         padding: EdgeInsets.only(bottom: widget.bottomPadding),
         itemCount: widget.documents.length,
         separatorBuilder: (context, index) =>
@@ -107,39 +109,46 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
     final displayCount = math.min(widget.documents.length, 4);
     final displayDocs =
         widget.documents.sublist(0, displayCount).reversed.toList();
+    final stepDy = layout.isCompactHeight ? 11.0 : 14.0;
+    final count = widget.documents.length;
 
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: _toggleFanned,
-      child: Container(
-        color: Colors.transparent,
+      child: Padding(
         padding: EdgeInsets.only(bottom: widget.bottomPadding),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final double stepDy = layout.isCompactHeight ? 11.0 : 14.0;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Stack(
-                    clipBehavior: Clip.antiAlias,
-                    children: List.generate(displayCount, (index) {
-                      final reverseIndex = displayCount - 1 - index;
-                      final doc = displayDocs[index];
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: List.generate(displayCount, (index) {
+                  final reverseIndex = displayCount - 1 - index;
+                  final doc = displayDocs[index];
 
-                      final double rotation = reverseIndex == 0
-                          ? 0.0
-                          : (reverseIndex % 2 == 0 ? -0.04 : 0.04) *
-                              reverseIndex;
-                      final double dy = reverseIndex * stepDy;
+                  final turns = reverseIndex == 0
+                      ? 0.0
+                      : (reverseIndex.isEven ? -0.0055 : 0.0055) * reverseIndex;
+                  final dy = reverseIndex * stepDy;
+                  final scale = (1.0 - (reverseIndex * 0.025)).clamp(0.88, 1.0);
 
-                      return AnimatedPositioned(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeOutBack,
-                        top: dy,
-                        left: 0,
-                        right: 0,
-                        child: Transform.rotate(
-                          angle: rotation,
+                  return AnimatedPositioned(
+                    key: ValueKey<String>(doc.id),
+                    duration: duration,
+                    curve: AppMotion.enter,
+                    top: dy,
+                    left: reverseIndex * 3.0,
+                    right: reverseIndex * 3.0,
+                    child: RepaintBoundary(
+                      child: AnimatedRotation(
+                        duration: duration,
+                        curve: AppMotion.enter,
+                        turns: turns,
+                        child: AnimatedScale(
+                          duration: duration,
+                          curve: AppMotion.enter,
+                          scale: scale,
                           child: IgnorePointer(
                             ignoring: true,
                             child: DocumentCard(
@@ -153,26 +162,54 @@ class _FannedStackLayoutState extends State<FannedStackLayout> {
                             ),
                           ),
                         ),
-                      );
-                    }),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Center(
-                    child: Text(
-                      'Tap stack to view ${widget.documents.length} scan${widget.documents.length == 1 ? '' : 's'}',
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.inter(
-                        color: appTextMuted,
-                        fontSize: 12,
                       ),
                     ),
+                  );
+                }),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: appSurface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: appLine),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.layers_outlined,
+                        color: appAccent,
+                        size: 14,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Tap stack to view $count scan${count == 1 ? '' : 's'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: monoMetaStyle(fontSize: 11.5),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: appTextMuted,
+                        size: 16,
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            );
-          },
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,0 +1,4 @@
+v1.0.13+13:
+• Hardened ML Kit document scanner with R8 keep rules, auto-fallback (Full → Basic → Original), original-image import recovery, and Scanner Diagnostics
+• Polished UI with faster beam-wipe reveal, tactile press micro-animations, viewfinder empty state, and async file-size caching
+• Fixed Google Play Billing flow: real Play Console prices, Restore Purchases, pending/error handling, duplicate-credit protection, and removed free-unlock fallback

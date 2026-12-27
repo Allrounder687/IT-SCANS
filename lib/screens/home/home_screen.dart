@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -24,6 +25,7 @@ import '../../widgets/biometric_wrapper.dart';
 import '../../widgets/document_card.dart';
 import '../../widgets/document_grid_card.dart';
 import '../../widgets/fanned_stack_layout.dart';
+import '../../widgets/pressable_scale.dart';
 import '../../widgets/scan_button.dart';
 import '../export/export_screen.dart';
 import '../inbox/inbox_screen.dart';
@@ -31,6 +33,8 @@ import '../paywall/paywall_screen.dart';
 import '../settings/settings_screen.dart';
 
 enum ViewMode { stack, list, grid }
+
+enum _ScanRecoveryAction { retryWithoutFilters, importOriginalPhoto }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -45,6 +49,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final _scannerService = ScannerService();
   final _ocrService = OcrService();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _isSearchFocused = false;
   bool _isScanning = false;
   ViewMode _viewMode = ViewMode.stack;
   bool _isUiVisible = true;
@@ -56,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       _monetizationProvider = context.read<MonetizationProvider>();
@@ -72,6 +79,12 @@ class _HomeScreenState extends State<HomeScreen> {
         unawaited(_checkUpdatesInBackground());
       }
     });
+  }
+
+  void _onSearchFocusChanged() {
+    if (mounted && _isSearchFocused != _searchFocusNode.hasFocus) {
+      setState(() => _isSearchFocused = _searchFocusNode.hasFocus);
+    }
   }
 
   void _onMonetizationChanged() {
@@ -284,6 +297,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _searchFocusNode.dispose();
     _searchController.dispose();
     _monetizationProvider?.removeListener(_onMonetizationChanged);
     _bannerAd?.dispose();
@@ -302,7 +317,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _startScan() async {
+  Future<void> _startScan({ScannerMode? modeOverride}) async {
     if (_isScanning) return;
 
     if (_isSelectionMode) {
@@ -313,6 +328,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     setState(() => _isScanning = true);
+    var shouldRetryWithoutFilters = false;
+    var shouldImportOriginalPhoto = false;
 
     try {
       final monetization = context.read<MonetizationProvider>();
@@ -321,7 +338,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) {
           await Navigator.push(
             context,
-            MaterialPageRoute(builder: (context) => const PaywallScreen()),
+            AppPageRoute(builder: (context) => const PaywallScreen()),
           );
         }
         return;
@@ -330,10 +347,11 @@ class _HomeScreenState extends State<HomeScreen> {
       final library = context.read<LibraryProvider>();
       final auth = context.read<AuthProvider>();
 
-      final doc = await BiometricWrapper.runWithAuthBypass(
-        () => _scannerService.scan(),
+      final outcome = await BiometricWrapper.runWithAuthBypass(
+        () => _scannerService.scanWithDetails(preferredMode: modeOverride),
       );
-      if (doc != null) {
+      if (outcome != null) {
+        final doc = outcome.document;
         final selectedCategory = library.selectedCategory == 'All'
             ? 'Documents'
             : library.selectedCategory;
@@ -376,6 +394,21 @@ class _HomeScreenState extends State<HomeScreen> {
         }
 
         if (mounted) {
+          if (outcome.fallbackNotice != null) {
+            final messenger = ScaffoldMessenger.of(context);
+            messenger.clearSnackBars();
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  outcome.fallbackNotice!,
+                  style: GoogleFonts.inter(color: Colors.black),
+                ),
+                backgroundColor: appAccent,
+                duration: const Duration(seconds: 4),
+              ),
+            );
+          }
+
           if (monetization.isAdSupported &&
               !monetization.isPremium &&
               (monetization.scanCount % 2 == 0) &&
@@ -386,7 +419,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           await Navigator.push(
             context,
-            MaterialPageRoute(
+            AppPageRoute(
               builder: (context) => ExportScreen(document: updatedDoc),
             ),
           );
@@ -394,20 +427,219 @@ class _HomeScreenState extends State<HomeScreen> {
 
         unawaited(_analyzeAndUpdateDocument(updatedDoc, library));
       }
-    } catch (e) {
+    } catch (e, st) {
+      final summary = e is ScannerFailureException
+          ? e.formattedSummary
+          : e.toString();
+      await ScannerService.recordDiagnosticLog(
+        'home_scan_failed',
+        mode: modeOverride,
+        error: summary,
+        stackTrace: st,
+        details: e is ScannerFailureException ? e.diagnostics : null,
+      );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Scan failed: $e', style: GoogleFonts.inter()),
-          ),
+        final action = await _showScanRecoveryDialog(
+          summary,
+          allowRetryWithoutFilters: modeOverride != ScannerMode.base,
         );
+        if (action == _ScanRecoveryAction.retryWithoutFilters) {
+          shouldRetryWithoutFilters = true;
+        } else if (action == _ScanRecoveryAction.importOriginalPhoto) {
+          shouldImportOriginalPhoto = true;
+        }
       }
     } finally {
       if (mounted) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await Future<void>.delayed(const Duration(milliseconds: 150));
         if (mounted) setState(() => _isScanning = false);
       }
     }
+
+    if (!mounted) return;
+    if (shouldRetryWithoutFilters) {
+      await _startScan(modeOverride: ScannerMode.base);
+    } else if (shouldImportOriginalPhoto) {
+      await _importOriginalPhotoToExport();
+    }
+  }
+
+  Future<_ScanRecoveryAction?> _showScanRecoveryDialog(
+    String errorSummary, {
+    required bool allowRetryWithoutFilters,
+  }) {
+    return showDialog<_ScanRecoveryAction>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: appSurface,
+        title: Text(
+          'Scanner Error',
+          style: GoogleFonts.spaceGrotesk(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'The built-in scanner hit an error. You can skip filters or import the original photo directly to continue to export.',
+                style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: appBackground,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: appLine),
+                ),
+                child: SelectableText(
+                  errorSummary,
+                  style: GoogleFonts.jetBrainsMono(
+                    color: appTextMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: errorSummary));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Diagnostic copied to clipboard',
+                      style: GoogleFonts.inter(),
+                    ),
+                  ),
+                );
+              }
+            },
+            child: Text(
+              'Copy Error',
+              style: GoogleFonts.inter(color: appTextMuted),
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(context, _ScanRecoveryAction.importOriginalPhoto),
+            child: Text(
+              'Import Original',
+              style: GoogleFonts.inter(color: Colors.white),
+            ),
+          ),
+          if (allowRetryWithoutFilters)
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: appAccent,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () => Navigator.pop(
+                context,
+                _ScanRecoveryAction.retryWithoutFilters,
+              ),
+              child: Text(
+                'Retry No Filters',
+                style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+              ),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Close',
+                style: GoogleFonts.inter(color: appAccent),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _importOriginalPhotoToExport() async {
+    final libraryProvider = context.read<LibraryProvider>();
+    final pickedFile = await BiometricWrapper.runWithAuthBypass(
+      () => ImagePicker().pickImage(source: ImageSource.gallery),
+    );
+    if (pickedFile == null) return;
+
+    try {
+      final savedDoc = await _persistPickedImage(pickedFile, libraryProvider, 0);
+      if (mounted) {
+        await Navigator.push(
+          context,
+          AppPageRoute(
+            builder: (context) => ExportScreen(document: savedDoc),
+          ),
+        );
+      }
+    } catch (e, st) {
+      await ScannerService.recordDiagnosticLog(
+        'import_original_photo_failed',
+        error: e,
+        stackTrace: st,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error importing photo: $e', style: GoogleFonts.inter()),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<ScanDocument> _persistPickedImage(
+    XFile pickedFile,
+    LibraryProvider libraryProvider,
+    int index, {
+    int totalCount = 1,
+  }) async {
+    final customPath = libraryProvider.customSaveLocation;
+    final targetCategory = libraryProvider.selectedCategory == 'All'
+        ? 'Documents'
+        : libraryProvider.selectedCategory;
+    final targetSubfolder = libraryProvider.selectedSubfolder;
+
+    final Directory saveDir;
+    if (customPath != null && customPath.isNotEmpty) {
+      saveDir = Directory(customPath);
+    } else {
+      final appDocs = await getApplicationDocumentsDirectory();
+      saveDir = Directory(p.join(appDocs.path, 'scans'));
+    }
+
+    if (!await saveDir.exists()) {
+      await saveDir.create(recursive: true);
+    }
+
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final fileName = '${timestamp}_${pickedFile.name}';
+    final savedImage =
+        await File(pickedFile.path).copy(p.join(saveDir.path, fileName));
+
+    final now = DateTime.now();
+    final newDoc = ScanDocument(
+      id: '${now.microsecondsSinceEpoch}_$index',
+      name:
+          'Upload ${now.toIso8601String().substring(0, 16).replaceAll('T', ' ')}${totalCount > 1 ? ' ${index + 1}' : ''}',
+      pageCount: 1,
+      filePath: savedImage.path,
+      createdAt: now,
+      category: targetCategory,
+      subfolder: targetSubfolder,
+    );
+
+    await libraryProvider.addDocument(newDoc);
+    return newDoc;
   }
 
   Future<void> _uploadFromGallery() async {
@@ -418,44 +650,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (pickedFiles.isEmpty) return;
 
     try {
-      final customPath = libraryProvider.customSaveLocation;
       final targetCategory = libraryProvider.selectedCategory == 'All'
           ? 'Documents'
           : libraryProvider.selectedCategory;
-      final targetSubfolder = libraryProvider.selectedSubfolder;
-
-      final Directory saveDir;
-      if (customPath != null && customPath.isNotEmpty) {
-        saveDir = Directory(customPath);
-      } else {
-        final appDocs = await getApplicationDocumentsDirectory();
-        saveDir = Directory(p.join(appDocs.path, 'scans'));
-      }
-
-      if (!await saveDir.exists()) {
-        await saveDir.create(recursive: true);
-      }
 
       for (var i = 0; i < pickedFiles.length; i++) {
-        final pickedFile = pickedFiles[i];
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final fileName = '${timestamp}_${pickedFile.name}';
-        final savedImage =
-            await File(pickedFile.path).copy(p.join(saveDir.path, fileName));
-
-        final now = DateTime.now();
-        final newDoc = ScanDocument(
-          id: '${now.microsecondsSinceEpoch}_$i',
-          name:
-              'Upload ${now.toIso8601String().substring(0, 16).replaceAll('T', ' ')}${pickedFiles.length > 1 ? ' ${i + 1}' : ''}',
-          pageCount: 1,
-          filePath: savedImage.path,
-          createdAt: now,
-          category: targetCategory,
-          subfolder: targetSubfolder,
+        await _persistPickedImage(
+          pickedFiles[i],
+          libraryProvider,
+          i,
+          totalCount: pickedFiles.length,
         );
-
-        await libraryProvider.addDocument(newDoc);
       }
 
       if (mounted) {
@@ -679,7 +884,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     unawaited(
                       Navigator.push(
                         context,
-                        MaterialPageRoute(
+                        AppPageRoute(
                           builder: (_) => const PaywallScreen(),
                         ),
                       ),
@@ -762,7 +967,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 unawaited(
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
+                    AppPageRoute(
                       builder: (context) => const InboxScreen(),
                     ),
                   ),
@@ -785,7 +990,7 @@ class _HomeScreenState extends State<HomeScreen> {
             unawaited(
               Navigator.push(
                 context,
-                MaterialPageRoute(
+                AppPageRoute(
                   builder: (context) => const SettingsScreen(),
                 ),
               ),
@@ -852,21 +1057,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildSearchBar(AppLayout layout) {
-    return ConstrainedBox(
+    return AnimatedContainer(
+      duration: AppMotion.fast,
+      curve: AppMotion.enter,
       constraints: BoxConstraints(minHeight: layout.searchBarHeight),
+      decoration: BoxDecoration(
+        color: _isSearchFocused ? appSurfaceElevated : appSurface,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: _isSearchFocused
+              ? appAccent.withValues(alpha: 0.65)
+              : appLine.withValues(alpha: 0.7),
+        ),
+      ),
       child: Consumer<LibraryProvider>(
         builder: (context, library, child) {
           return TextField(
             controller: _searchController,
+            focusNode: _searchFocusNode,
             style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
             textAlignVertical: TextAlignVertical.center,
+            cursorColor: appAccent,
             decoration: InputDecoration(
               isDense: true,
               hintText: 'Search documents...',
               hintStyle: GoogleFonts.inter(color: appTextMuted, fontSize: 14),
-              prefixIcon: const Icon(
-                Icons.search,
-                color: appTextMuted,
+              prefixIcon: Icon(
+                Icons.search_rounded,
+                color: _isSearchFocused ? appAccent : appTextMuted,
                 size: 19,
               ),
               prefixIconConstraints: const BoxConstraints(
@@ -876,7 +1094,7 @@ class _HomeScreenState extends State<HomeScreen> {
               suffixIcon: library.searchQuery.isNotEmpty
                   ? IconButton(
                       icon: const Icon(
-                        Icons.close,
+                        Icons.close_rounded,
                         color: appTextMuted,
                         size: 18,
                       ),
@@ -891,16 +1109,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       },
                     )
                   : null,
-              filled: true,
-              fillColor: appSurface,
+              filled: false,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 10,
               ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
-              ),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
             ),
             onChanged: (val) => library.setSearchQuery(val),
           );
@@ -934,33 +1150,42 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (context) {
                     final cat = allCategories[index];
                     final isSelected = library.selectedCategory == cat;
-                    return GestureDetector(
-                      onTap: () {
-                        unawaited(HapticFeedback.selectionClick());
-                        library.setCategory(cat);
-                      },
-                      child: Container(
-                        margin: EdgeInsets.only(left: index == 0 ? 0 : 6),
-                        constraints:
-                            BoxConstraints(minHeight: layout.chipHeight),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isSelected ? appAccent : appSurface,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          cat,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: GoogleFonts.inter(
-                            color: isSelected ? Colors.black : Colors.white,
-                            fontWeight:
-                                isSelected ? FontWeight.bold : FontWeight.w500,
-                            fontSize: 12,
+                    return Padding(
+                      padding: EdgeInsets.only(left: index == 0 ? 0 : 6),
+                      child: PressableScale(
+                        pressedScale: 0.94,
+                        haptic: true,
+                        onTap: () => library.setCategory(cat),
+                        child: AnimatedContainer(
+                          duration: AppMotion.fast,
+                          curve: AppMotion.enter,
+                          constraints:
+                              BoxConstraints(minHeight: layout.chipHeight),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 13,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected ? appAccent : appSurface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: isSelected
+                                  ? appAccent
+                                  : appLine.withValues(alpha: 0.9),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            cat,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: GoogleFonts.inter(
+                              color: isSelected ? Colors.black : Colors.white,
+                              fontWeight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
                       ),
@@ -1046,7 +1271,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: appAccent,
                   size: 19,
                 ),
-                onPressed: _startScan,
+                onPressed: () => unawaited(_startScan()),
                 tooltip:
                     'Scan to ${library.selectedSubfolder ?? library.selectedCategory}',
               ),
@@ -1074,14 +1299,27 @@ class _HomeScreenState extends State<HomeScreen> {
                 minHeight: 34,
               ),
               padding: EdgeInsets.zero,
-              icon: Icon(
-                _viewMode == ViewMode.stack
-                    ? Icons.view_agenda_rounded
-                    : _viewMode == ViewMode.grid
-                        ? Icons.grid_view_rounded
-                        : Icons.view_list_rounded,
-                color: appTextMuted,
-                size: 20,
+              tooltip: _viewMode == ViewMode.stack
+                  ? 'Switch to grid view'
+                  : _viewMode == ViewMode.grid
+                      ? 'Switch to list view'
+                      : 'Switch to stack view',
+              icon: AnimatedSwitcher(
+                duration: AppMotion.fast,
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
+                child: Icon(
+                  _viewMode == ViewMode.stack
+                      ? Icons.view_agenda_rounded
+                      : _viewMode == ViewMode.grid
+                          ? Icons.grid_view_rounded
+                          : Icons.view_list_rounded,
+                  key: ValueKey<ViewMode>(_viewMode),
+                  color: appTextMuted,
+                  size: 20,
+                ),
               ),
               onPressed: () {
                 unawaited(HapticFeedback.lightImpact());
@@ -1288,21 +1526,23 @@ class _HomeScreenState extends State<HomeScreen> {
             return Center(
               child: Padding(
                 padding: EdgeInsets.only(bottom: listBottomPadding),
-                child: Text(
-                  'No documents yet.\nTap the scanner to digitize your first page.',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.inter(
-                    fontSize: 15,
-                    color: appTextMuted,
-                    height: 1.5,
-                  ),
-                ),
+                child: _buildEmptyState(layout),
               ),
             );
           }
+
+          final feedKey = ValueKey<String>(
+            '${_viewMode.name}_${library.selectedCategory}_${library.selectedSubfolder ?? ''}_${library.searchQuery.isNotEmpty}',
+          );
+
+          final Widget feedChild;
           if (_viewMode == ViewMode.grid) {
             final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-            return GridView.builder(
+            feedChild = GridView.builder(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(480),
               padding: EdgeInsets.only(bottom: listBottomPadding),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: layout.gridColumns,
@@ -1324,7 +1564,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       unawaited(
                         Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          AppPageRoute(
                             builder: (context) => ExportScreen(document: doc),
                           ),
                         ),
@@ -1343,10 +1583,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             );
-          }
-
-          if (_viewMode == ViewMode.list) {
-            return ListView.separated(
+          } else if (_viewMode == ViewMode.list) {
+            feedChild = ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(480),
               padding: EdgeInsets.only(bottom: listBottomPadding),
               itemCount: library.documents.length,
               separatorBuilder: (context, index) =>
@@ -1364,7 +1606,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       unawaited(
                         Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          AppPageRoute(
                             builder: (context) => ExportScreen(document: doc),
                           ),
                         ),
@@ -1383,31 +1625,83 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               },
             );
+          } else {
+            feedChild = FannedStackLayout(
+              documents: library.documents,
+              isSelectionMode: _isSelectionMode,
+              selectedDocs: _selectedDocs,
+              bottomPadding: listBottomPadding,
+              onSelect: _toggleDocumentSelection,
+              onTap: (doc) => Navigator.push(
+                context,
+                AppPageRoute(
+                  builder: (context) => ExportScreen(document: doc),
+                ),
+              ),
+              onRename: _showRenameDialog,
+              onDelete: (id) {
+                final doc = library.findById(id);
+                if (doc != null) {
+                  _handleSingleDelete(doc);
+                }
+              },
+              onAutoName: _handleAutoName,
+            );
           }
 
-          return FannedStackLayout(
-            documents: library.documents,
-            isSelectionMode: _isSelectionMode,
-            selectedDocs: _selectedDocs,
-            bottomPadding: listBottomPadding,
-            onSelect: _toggleDocumentSelection,
-            onTap: (doc) => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ExportScreen(document: doc),
-              ),
+          return AnimatedSwitcher(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AppMotion.fast,
+            switchInCurve: AppMotion.enter,
+            switchOutCurve: AppMotion.exit,
+            child: KeyedSubtree(
+              key: feedKey,
+              child: feedChild,
             ),
-            onRename: _showRenameDialog,
-            onDelete: (id) {
-              final doc = library.findById(id);
-              if (doc != null) {
-                _handleSingleDelete(doc);
-              }
-            },
-            onAutoName: _handleAutoName,
           );
         },
       ),
+    );
+  }
+
+  Widget _buildEmptyState(AppLayout layout) {
+    final compact = layout.isCompactHeight;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: compact ? 84 : 102,
+          height: compact ? 104 : 124,
+          child: CustomPaint(
+            painter: _ViewfinderEmptyPainter(),
+          ),
+        ),
+        SizedBox(height: compact ? 14 : 20),
+        Text(
+          'No documents yet',
+          textAlign: TextAlign.center,
+          style: GoogleFonts.spaceGrotesk(
+            fontSize: compact ? 17 : 19,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+            letterSpacing: -0.2,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: layout.horizontalPadding),
+          child: Text(
+            'Tap the scanner below to digitize your first page.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 13.5,
+              color: appTextMuted,
+              height: 1.45,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1465,29 +1759,32 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       AnimatedSlide(
-                        duration: const Duration(milliseconds: 260),
+                        duration: AppMotion.normal,
                         offset:
                             _isUiVisible ? Offset.zero : const Offset(0, 1.5),
-                        curve: Curves.easeOutCubic,
+                        curve: AppMotion.enter,
                         child: Container(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.42, 1.0],
                               colors: [
                                 appBackground.withValues(alpha: 0.0),
-                                appBackground.withValues(alpha: 0.85),
+                                appBackground.withValues(alpha: 0.72),
+                                appBackground.withValues(alpha: 0.96),
                               ],
                             ),
                           ),
                           padding: EdgeInsets.fromLTRB(
                             layout.horizontalPadding,
-                            12,
+                            18,
                             layout.horizontalPadding,
                             showAds ? 8 : layout.viewPadding.bottom + 12,
                           ),
                           child: ScanButton(
-                            onPressed: _isScanning ? null : _startScan,
+                            isBusy: _isScanning,
+                            onPressed: _isScanning ? null : () => _startScan(),
                           ),
                         ),
                       ),
@@ -1542,6 +1839,92 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+}
+
+/// Minimal architectural document-frame motif with amber corner ticks.
+class _ViewfinderEmptyPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Back tilted paper ghost for tactile depth.
+    canvas.save();
+    canvas.translate(w * 0.5, h * 0.5);
+    canvas.rotate(-0.085);
+    final backRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: const Offset(-4, 2), width: w * 0.72, height: h * 0.84),
+      const Radius.circular(8),
+    );
+    canvas.drawRRect(backRect, Paint()..color = appSurface);
+    canvas.drawRRect(
+      backRect,
+      Paint()
+        ..color = appLine
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+    canvas.restore();
+
+    // Front paper card.
+    final cardRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(w * 0.5, h * 0.5), width: w * 0.72, height: h * 0.84),
+      const Radius.circular(8),
+    );
+    canvas.drawRRect(cardRect, Paint()..color = appSurfaceElevated);
+    canvas.drawRRect(
+      cardRect,
+      Paint()
+        ..color = appLineStrong
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+
+    // Subtle skeleton document lines.
+    final linePaint = Paint()
+      ..color = appLineStrong
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.0;
+    final lx = w * 0.27;
+    canvas.drawLine(Offset(lx, h * 0.31), Offset(w * 0.62, h * 0.31), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.43), Offset(w * 0.73, h * 0.43), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.54), Offset(w * 0.68, h * 0.54), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.65), Offset(w * 0.55, h * 0.65), linePaint);
+
+    // Signature thin amber scanner corner brackets.
+    final cornerPaint = Paint()
+      ..color = appAccent
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 2.4;
+    const len = 14.0;
+    final path = Path()
+      ..moveTo(0, len)
+      ..lineTo(0, 0)
+      ..lineTo(len, 0)
+      ..moveTo(w - len, 0)
+      ..lineTo(w, 0)
+      ..lineTo(w, len)
+      ..moveTo(0, h - len)
+      ..lineTo(0, h)
+      ..lineTo(len, h)
+      ..moveTo(w - len, h)
+      ..lineTo(w, h)
+      ..lineTo(w, h - len);
+    canvas.drawPath(path, cornerPaint);
+
+    // Crisp horizontal scan hairline.
+    canvas.drawLine(
+      Offset(w * 0.08, h * 0.5),
+      Offset(w * 0.92, h * 0.5),
+      Paint()
+        ..color = appAccent.withValues(alpha: 0.72)
+        ..strokeWidth = 1.6,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _TextInputDialog extends StatefulWidget {

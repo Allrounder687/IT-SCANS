@@ -7,6 +7,28 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.0.13] - 2026-12-27
+
+### Fixed
+- **ML Kit Document Scanner R8 Rules & Filter Error Resilience:**
+  - Added ProGuard/R8 keep rules for `com.google.mlkit.vision.documentscanner.**` and `com.google.android.gms.internal.mlkit_vision_document_scanner.**` in [proguard-rules.pro](android/app/proguard-rules.pro) because `play-services-mlkit-document-scanner:16.0.0` ships no consumer `proguard.txt`.
+  - Replaced hardcoded `flutter_doc_scanner` `SCANNER_MODE_FULL` invocation on Android with a native ML Kit launcher in [MainActivity.kt](android/app/src/main/kotlin/com/syeds/itscans/MainActivity.kt) and [scanner_service.dart](lib/services/scanner_service.dart) that checks/installs modules via `ModuleInstallClient`, automatically falls back `Full -> Basic Filters -> Original Only` on failure, preserves returned page image(s) if PDF generation fails, and logs structured diagnostics (`MlKitException` code, GMS version, device model, RAM, storage, stack trace) to Logcat and a capped local ring buffer.
+  - Added a scan recovery dialog in [home_screen.dart](lib/screens/home/home_screen.dart) offering **Retry No Filters**, **Import Original** (straight to `ExportScreen`), and **Copy Error** so a scanner/filter failure never dead-ends the user's scan.
+  - Added `onError`/`onPageError` logging and fallback UI in [app_pdf_viewer.dart](lib/widgets/app_pdf_viewer.dart), plus **Scanner Filter Mode** (`Full` / `Basic` / `Original`) and **Scanner Diagnostics** viewer/copy in [settings_screen.dart](lib/screens/settings/settings_screen.dart).
+  - Logged native Activity-recreation scan recovery failures in `MainActivity.recoverMlKitResult` instead of swallowing them silently.
+- **Google Play Billing Hardening:**
+  - Removed the free-unlock fallback in [monetization_provider.dart](lib/providers/monetization_provider.dart) where `purchaseYearly()` unlocked Pro for free when `yearly_subscription` was missing from Google Play.
+  - Added proper handling for `pending`, `canceled`, and `error` purchase states, checked checkout launch return booleans, cleared `isAdSupported` upon subscribing to Pro, added duplicate-credit protection (`processed_purchase_ids`) in [monetization_service.dart](lib/services/monetization_service.dart), and consolidated product IDs (`scan_pack_400`, `yearly_subscription`) in [constants.dart](lib/core/constants.dart).
+  - Updated [paywall_screen.dart](lib/screens/paywall/paywall_screen.dart) to display real Google Play prices only (never mismatched discount/fallback prices), added **Restore** purchases and store **Retry** controls, and surfaced **IT SCANS Pro** in [settings_screen.dart](lib/screens/settings/settings_screen.dart) so users can always upgrade or restore.
+
+### Changed
+- **Premium UI Polish, Micro-Animations & Scroll Latency Pass (Same Obsidian/Amber Palette):**
+  - Added `AppMotion`, `AppPageRoute` (~220ms fade-slide route transitions honoring reduced motion), `appSurfaceElevated`/`appLineStrong`/`appAccentSoft` tokens, and `monoMetaStyle` (`tabularFigures`) in [theme.dart](lib/core/theme.dart), plus `InkSparkle` and unified dark `DialogTheme`/`SnackBarTheme`.
+  - Eliminated synchronous `File.existsSync()`/`lengthSync()` calls during card scrolling via async cached [file_size_cache.dart](lib/core/file_size_cache.dart).
+  - Added GPU-composited [pressable_scale.dart](lib/widgets/pressable_scale.dart) micro-interactions (`0.97` down-press with reduced-motion support) across `ScanButton`, `DocumentCard`, `DocumentGridCard`, category pills, `ExportScreen` CTAs, and `PaywallScreen` choice cards.
+  - Refined [beam_wipe_overlay.dart](lib/widgets/beam_wipe_overlay.dart) (420ms optical trailing gradient sweep, `IgnorePointer`, `RepaintBoundary`, reduced-motion skip), [scan_button.dart](lib/widgets/scan_button.dart) (warm specular gradient + busy-only optical shimmer), [fanned_stack_layout.dart](lib/widgets/fanned_stack_layout.dart) (animated scale/rotation/depth + clear expand pill), [rotating_subtitle.dart](lib/widgets/rotating_subtitle.dart) (`RepaintBoundary`, reduced-motion safe, slide-fade), [home_screen.dart](lib/screens/home/home_screen.dart) (viewfinder empty-state motif, animated focus border on search bar, smooth `AnimatedSwitcher` feed/view-mode swaps, `150ms` post-scan debounce, multi-stop dock scrim), [export_screen.dart](lib/screens/export/export_screen.dart) (sheet entrance motion + metadata pill), [settings_screen.dart](lib/screens/settings/settings_screen.dart) (`AnimatedSize` expandable controls), and [inbox_screen.dart](lib/screens/inbox/inbox_screen.dart) (card rows with unread amber border).
+- **Faster Cold Start:** Fired `MobileAds.instance.initialize()` via `unawaited` with error logging in [main.dart](lib/main.dart) so ad SDK initialization no longer blocks first-frame rendering.
+
 ## [1.0.12] - 2026-12-24
 
 ### Fixed

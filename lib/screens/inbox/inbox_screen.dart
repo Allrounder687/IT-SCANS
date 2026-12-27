@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/file_size_cache.dart';
 import '../../core/responsive.dart';
 import '../../core/theme.dart';
 import '../../services/firebase_share_service.dart';
@@ -29,15 +29,7 @@ class _InboxScreenState extends State<InboxScreen> {
     return '${date.day}/${date.month}/${date.year} ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 B';
-    const suffixes = ['B', 'KB', 'MB', 'GB'];
-    final i = (math.log(bytes) / math.log(1024))
-        .floor()
-        .clamp(0, suffixes.length - 1);
-    final double size = bytes / math.pow(1024, i);
-    return '${size.toStringAsFixed(1)} ${suffixes[i]}';
-  }
+  String _formatBytes(int bytes) => FileSizeCache.formatBytes(bytes);
 
   Future<void> _downloadAndOpen(Map<String, dynamic> message) async {
     final messageId = message['id'] as String;
@@ -146,79 +138,104 @@ class _InboxScreenState extends State<InboxScreen> {
           }
 
           return ListView.separated(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
             padding: EdgeInsets.symmetric(
               horizontal: layout.horizontalPadding,
               vertical: layout.sectionGap,
             ),
             itemCount: messages.length,
-            separatorBuilder: (context, index) => const Divider(color: appLine),
+            separatorBuilder: (context, index) =>
+                SizedBox(height: layout.cardSpacing),
             itemBuilder: (context, index) {
               final message = messages[index];
               final isRead = message['isRead'] as bool? ?? false;
               final isDownloading = _downloading[message['id']] ?? false;
               final timestamp = message['timestamp'] as Timestamp?;
 
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: CircleAvatar(
-                  backgroundColor: isRead ? appSurface : appAccent,
-                  child: Icon(
-                    Icons.picture_as_pdf,
-                    color: isRead ? appTextMuted : Colors.white,
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: appSurface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isRead
+                        ? appLine
+                        : appAccent.withValues(alpha: 0.45),
                   ),
                 ),
-                title: Text(
-                  (message['fileName'] as String?) ?? 'Document.pdf',
-                  style: GoogleFonts.inter(
-                    color: Colors.white,
-                    fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: isRead
+                        ? appSurfaceElevated
+                        : appAccent.withValues(alpha: 0.16),
+                    child: Icon(
+                      Icons.picture_as_pdf_rounded,
+                      color: isRead ? appTextMuted : appAccent,
+                    ),
                   ),
-                  softWrap: true,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SizedBox(height: 4),
-                    Text(
-                      'From: ${(message['senderEmail'] as String?) ?? 'Unknown sender'}',
-                      style:
-                          GoogleFonts.inter(color: appTextMuted, fontSize: 12),
-                      softWrap: true,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                  title: Text(
+                    (message['fileName'] as String?) ?? 'Document.pdf',
+                    style: GoogleFonts.spaceGrotesk(
+                      color: Colors.white,
+                      fontWeight: isRead ? FontWeight.w500 : FontWeight.bold,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${_formatDate(timestamp)} • ${_formatBytes(message['fileSize'] as int? ?? 0)}',
-                      style:
-                          GoogleFonts.inter(color: appTextMuted, fontSize: 12),
-                    ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    isDownloading
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(
-                              color: appAccent,
-                              strokeWidth: 2,
+                    softWrap: true,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 4),
+                      Text(
+                        'From: ${(message['senderEmail'] as String?) ?? 'Unknown sender'}',
+                        style: GoogleFonts.inter(
+                          color: appTextMuted,
+                          fontSize: 12,
+                        ),
+                        softWrap: true,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${_formatDate(timestamp)} • ${_formatBytes(message['fileSize'] as int? ?? 0)}',
+                        style: monoMetaStyle(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      isDownloading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                color: appAccent,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : IconButton(
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                color: appAccent,
+                              ),
+                              onPressed: () => _downloadAndOpen(message),
                             ),
-                          )
-                        : IconButton(
-                            icon: const Icon(Icons.download, color: appAccent),
-                            onPressed: () => _downloadAndOpen(message),
-                          ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      onPressed: () =>
-                          _shareService.deleteMessage(message['id'] as String),
-                    ),
-                  ],
+                      IconButton(
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: Colors.redAccent,
+                        ),
+                        onPressed: () => _shareService
+                            .deleteMessage(message['id'] as String),
+                      ),
+                    ],
+                  ),
                 ),
               );
             },

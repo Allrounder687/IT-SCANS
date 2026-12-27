@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../core/file_size_cache.dart';
 import '../core/responsive.dart';
 import '../core/theme.dart';
 import '../models/scan_document.dart';
 import 'app_pdf_viewer.dart';
 import 'move_document_dialog.dart';
+import 'pressable_scale.dart';
 import 'rotating_subtitle.dart';
 
-class DocumentGridCard extends StatelessWidget {
+class DocumentGridCard extends StatefulWidget {
   final ScanDocument document;
   final VoidCallback onTap;
   final VoidCallback onRename;
@@ -32,274 +33,361 @@ class DocumentGridCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final layout = AppLayout.of(context);
-    return InkWell(
-      onTap: () {
-        unawaited(HapticFeedback.lightImpact());
-        onTap();
+  State<DocumentGridCard> createState() => _DocumentGridCardState();
+}
+
+class _DocumentGridCardState extends State<DocumentGridCard> {
+  String? _fileSizeLabel;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveSize();
+  }
+
+  @override
+  void didUpdateWidget(covariant DocumentGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.document.filePath != widget.document.filePath) {
+      _resolveSize();
+    }
+  }
+
+  void _resolveSize() {
+    final path = widget.document.filePath;
+    _fileSizeLabel = FileSizeCache.getCached(
+      path,
+      onResolved: (formatted) {
+        if (mounted && widget.document.filePath == path) {
+          setState(() => _fileSizeLabel = formatted);
+        }
       },
-      onLongPress: () {
-        if (isSelectionMode) return;
-        unawaited(HapticFeedback.selectionClick());
-        unawaited(
-          showModalBottomSheet<void>(
-            context: context,
-            backgroundColor: appSurface,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    );
+  }
+
+  void _showQuickActions() {
+    if (widget.isSelectionMode) return;
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: appSurface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+          side: BorderSide(color: appLine),
+        ),
+        builder: (context) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: appLineStrong,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.share, color: Colors.blueAccent),
+                  title: Text(
+                    'Open / Share',
+                    style: GoogleFonts.inter(color: Colors.white, fontSize: 16),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onTap();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.edit, color: Colors.white),
+                  title: Text(
+                    'Rename',
+                    style: GoogleFonts.inter(color: Colors.white, fontSize: 16),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onRename();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome, color: appAccent),
+                  title: Text(
+                    'Auto-Name (AI)',
+                    style: GoogleFonts.inter(color: Colors.white, fontSize: 16),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onAutoName();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.delete, color: Colors.redAccent),
+                  title: Text(
+                    'Delete',
+                    style: GoogleFonts.inter(
+                      color: Colors.redAccent,
+                      fontSize: 16,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    widget.onDelete();
+                  },
+                ),
+              ],
             ),
-            builder: (context) => SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final document = widget.document;
+    final layout = AppLayout.of(context);
+    final subtitleItems = <String>[
+      '${document.pageCount} pg',
+      _formatDate(document.createdAt),
+      if (_fileSizeLabel != null) _fileSizeLabel!,
+    ];
+
+    return RepaintBoundary(
+      child: PressableScale(
+        pressedScale: 0.975,
+        onTap: () {
+          unawaited(HapticFeedback.lightImpact());
+          widget.onTap();
+        },
+        onLongPress: _showQuickActions,
+        child: AnimatedContainer(
+          duration: AppMotion.fast,
+          curve: AppMotion.enter,
+          decoration: BoxDecoration(
+            color: widget.isSelected
+                ? appAccent.withValues(alpha: 0.1)
+                : appSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: widget.isSelected ? appAccent : appLine,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.28),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
                   children: [
-                    ListTile(
-                      leading:
-                          const Icon(Icons.share, color: Colors.blueAccent),
-                      title: Text(
-                        'Open / Share',
-                        style: GoogleFonts.inter(
-                          color: Colors.white,
-                          fontSize: 16,
-                        ),
+                    Container(
+                      color: appPaper,
+                      child: AbsorbPointer(
+                        child: document.filePath.toLowerCase().endsWith('.pdf')
+                            ? AppPdfViewer(
+                                filePath: document.filePath,
+                                isThumbnail: true,
+                              )
+                            : Image.file(
+                                File(document.filePath),
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => const Center(
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    color: appTextMuted,
+                                    size: 28,
+                                  ),
+                                ),
+                              ),
                       ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        onTap();
-                      },
                     ),
-                    ListTile(
-                      leading: const Icon(Icons.edit, color: Colors.white),
-                      title: Text(
-                        'Rename',
-                        style: GoogleFonts.inter(
-                          color: Colors.white,
-                          fontSize: 16,
+                    // Subtle top/bottom edge fades so the card blends smoothly into dark chrome.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 36,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                appSurface.withValues(alpha: 0.0),
+                                appSurface.withValues(alpha: 0.55),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        onRename();
-                      },
                     ),
-                    ListTile(
-                      leading: const Icon(Icons.auto_awesome, color: appAccent),
-                      title: Text(
-                        'Auto-Name (AI)',
-                        style: GoogleFonts.inter(
-                          color: Colors.white,
-                          fontSize: 16,
+                    if (widget.isSelectionMode)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: AnimatedContainer(
+                          duration: AppMotion.fast,
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color:
+                                widget.isSelected ? appAccent : Colors.black54,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: widget.isSelected
+                                  ? appAccent
+                                  : Colors.white38,
+                            ),
+                          ),
+                          child: Icon(
+                            widget.isSelected
+                                ? Icons.check_rounded
+                                : Icons.circle_outlined,
+                            size: 16,
+                            color:
+                                widget.isSelected ? Colors.black : Colors.white,
+                          ),
                         ),
                       ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        onAutoName();
-                      },
+                    if (!widget.isSelectionMode)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: appBackground.withValues(alpha: 0.72),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          child: PopupMenuButton<String>(
+                            icon: const Icon(
+                              Icons.more_horiz,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            color: appSurfaceElevated,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: const BorderSide(color: appLine),
+                            ),
+                            itemBuilder: (context) => [
+                              PopupMenuItem(
+                                value: 'move',
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.drive_file_move_outline,
+                                      size: 18,
+                                      color: Colors.white,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Text(
+                                        'Move',
+                                        style: GoogleFonts.inter(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'autoname',
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.auto_awesome,
+                                      size: 18,
+                                      color: appAccent,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Text(
+                                        'Auto-Name',
+                                        style: GoogleFonts.inter(
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            onSelected: (value) {
+                              if (value == 'move') {
+                                unawaited(
+                                  showMoveDocumentDialog(context, document),
+                                );
+                              } else if (value == 'autoname') {
+                                widget.onAutoName();
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.all(layout.isNarrow ? 8 : 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      document.name,
+                      style: GoogleFonts.spaceGrotesk(
+                        fontSize: layout.isNarrow ? 13 : 14,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        letterSpacing: -0.15,
+                      ),
+                      softWrap: true,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    ListTile(
-                      leading: const Icon(Icons.delete, color: Colors.red),
-                      title: Text(
-                        'Delete',
-                        style: GoogleFonts.inter(
-                          color: Colors.red,
-                          fontSize: 16,
+                    const SizedBox(height: 3),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: RotatingSubtitle(
+                            texts: subtitleItems,
+                            style: monoMetaStyle(fontSize: 10.5),
+                          ),
                         ),
-                      ),
-                      onTap: () {
-                        Navigator.pop(context);
-                        onDelete();
-                      },
+                        if (document.isSynced)
+                          const Icon(
+                            Icons.cloud_done_rounded,
+                            color: appAccent,
+                            size: 14,
+                          ),
+                      ],
                     ),
                   ],
                 ),
               ),
-            ),
+            ],
           ),
-        );
-      },
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        decoration: BoxDecoration(
-          color: isSelected ? appAccent.withValues(alpha: 0.1) : appSurface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: isSelected ? appAccent : appLine),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Container(
-                    color: appPaper,
-                    child: AbsorbPointer(
-                      child: document.filePath.toLowerCase().endsWith('.pdf')
-                          ? AppPdfViewer(
-                              filePath: document.filePath,
-                              isThumbnail: true,
-                            )
-                          : Image.file(
-                              File(document.filePath),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Center(
-                                child: Icon(
-                                  Icons.broken_image_outlined,
-                                  color: appTextMuted,
-                                  size: 28,
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-                  if (isSelectionMode)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: isSelected ? appAccent : Colors.black54,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          isSelected ? Icons.check : Icons.circle_outlined,
-                          size: 16,
-                          color: isSelected ? Colors.black : Colors.white,
-                        ),
-                      ),
-                    ),
-                  if (!isSelectionMode)
-                    Positioned(
-                      top: 4,
-                      right: 4,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: appBackground.withValues(alpha: 0.65),
-                          shape: BoxShape.circle,
-                        ),
-                        child: PopupMenuButton<String>(
-                          icon: const Icon(
-                            Icons.more_horiz,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 30,
-                            minHeight: 30,
-                          ),
-                          color: appSurface,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'move',
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.drive_file_move_outline,
-                                    size: 18,
-                                    color: Colors.white,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Flexible(
-                                    child: Text(
-                                      'Move',
-                                      style: GoogleFonts.inter(
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'autoname',
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.auto_awesome,
-                                    size: 18,
-                                    color: appAccent,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Flexible(
-                                    child: Text(
-                                      'Auto-Name',
-                                      style: GoogleFonts.inter(
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                          onSelected: (value) {
-                            if (value == 'move') {
-                              unawaited(
-                                showMoveDocumentDialog(context, document),
-                              );
-                            } else if (value == 'autoname') {
-                              onAutoName();
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.all(layout.isNarrow ? 8 : 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    document.name,
-                    style: GoogleFonts.spaceGrotesk(
-                      fontSize: layout.isNarrow ? 13 : 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                    softWrap: true,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: RotatingSubtitle(
-                          texts: [
-                            '${document.pageCount} pg',
-                            _formatDate(document.createdAt),
-                            _getFileSize(document.filePath),
-                          ],
-                          style: GoogleFonts.jetBrainsMono(
-                            fontSize: 10,
-                            color: appTextMuted,
-                          ),
-                        ),
-                      ),
-                      if (document.isSynced)
-                        const Icon(
-                          Icons.cloud_done,
-                          color: appAccent,
-                          size: 14,
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -321,20 +409,6 @@ class DocumentGridCard extends StatelessWidget {
       return 'Yesterday, $timeStr';
     } else {
       return '${date.day}/${date.month}/${date.year}, $timeStr';
-    }
-  }
-
-  String _getFileSize(String path) {
-    try {
-      final file = File(path);
-      if (!file.existsSync()) return '0 B';
-      final bytes = file.lengthSync();
-      if (bytes <= 0) return '0 B';
-      const suffixes = ['B', 'KB', 'MB', 'GB', 'TB'];
-      final i = (math.log(bytes) / math.log(1024)).floor();
-      return '${(bytes / math.pow(1024, i)).toStringAsFixed(1)} ${suffixes[i]}';
-    } catch (_) {
-      return '0 B';
     }
   }
 }

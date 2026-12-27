@@ -14,6 +14,7 @@ import '../../services/export_service.dart';
 import '../../services/firebase_share_service.dart';
 import '../../widgets/app_pdf_viewer.dart';
 import '../../widgets/biometric_wrapper.dart';
+import '../../widgets/pressable_scale.dart';
 
 class ExportScreen extends StatelessWidget {
   final ScanDocument document;
@@ -275,6 +276,7 @@ class ExportScreen extends StatelessWidget {
                             : Image.file(
                                 File(liveDoc.filePath),
                                 fit: BoxFit.contain,
+                                gaplessPlayback: true,
                                 errorBuilder: (_, __, ___) => const Center(
                                   child: Icon(
                                     Icons.broken_image_outlined,
@@ -301,132 +303,167 @@ class ExportScreen extends StatelessWidget {
               constraints: BoxConstraints(
                 maxHeight: layout.height * 0.44,
               ),
-              child: Container(
-                padding: EdgeInsets.fromLTRB(
-                  layout.horizontalPadding,
-                  layout.isCompactHeight ? 14 : 18,
-                  layout.horizontalPadding,
-                  layout.isCompactHeight ? 12 : 16,
+              child: TweenAnimationBuilder<double>(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : AppMotion.normal,
+                curve: AppMotion.enter,
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                builder: (context, value, child) => Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, (1.0 - value) * 18.0),
+                    child: child,
+                  ),
                 ),
-                decoration: const BoxDecoration(
-                  color: appSurface,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        liveDoc.name,
-                        style: GoogleFonts.spaceGrotesk(
-                          fontSize: layout.exportTitleFontSize,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                child: Container(
+                  padding: EdgeInsets.fromLTRB(
+                    layout.horizontalPadding,
+                    layout.isCompactHeight ? 14 : 18,
+                    layout.horizontalPadding,
+                    layout.isCompactHeight ? 12 : 16,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: appSurface,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(22)),
+                    border: Border(
+                      top: BorderSide(color: appLine),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          liveDoc.name,
+                          style: GoogleFonts.spaceGrotesk(
+                            fontSize: layout.exportTitleFontSize,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                            letterSpacing: -0.25,
+                          ),
+                          softWrap: true,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
                         ),
-                        softWrap: true,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${liveDoc.pageCount} page(s)${isPdf && liveDoc.pageCount > 1 ? ' • swipe left/right' : ''}',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.jetBrainsMono(
-                          color: appTextMuted,
-                          fontSize: 12,
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: appBackground,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: appLine),
+                          ),
+                          child: Text(
+                            '${liveDoc.pageCount} page(s)${isPdf && liveDoc.pageCount > 1 ? ' • swipe left/right' : ''}',
+                            textAlign: TextAlign.center,
+                            style: monoMetaStyle(fontSize: 11.5),
+                          ),
                         ),
-                      ),
-                      SizedBox(height: layout.isCompactHeight ? 14 : 18),
-                      Builder(
-                        builder: (context) {
-                          final textScale =
-                              MediaQuery.textScalerOf(context).scale(1.0);
-                          final stackButtons =
-                              textScale > 1.2 && layout.width < 420;
+                        SizedBox(height: layout.isCompactHeight ? 14 : 18),
+                        Builder(
+                          builder: (context) {
+                            final textScale =
+                                MediaQuery.textScalerOf(context).scale(1.0);
+                            final stackButtons =
+                                textScale > 1.2 && layout.width < 420;
 
-                          final shareButton = OutlinedButton.icon(
-                            onPressed: () => _shareDocument(liveDoc),
-                            icon: const Icon(
-                              Icons.share,
-                              color: Colors.blueAccent,
-                              size: 19,
-                            ),
-                            label: Text(
-                              'Share',
-                              softWrap: true,
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.spaceGrotesk(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
+                            final shareButton = PressableScale(
+                              pressedScale: 0.96,
+                              haptic: true,
+                              child: OutlinedButton.icon(
+                                onPressed: () => _shareDocument(liveDoc),
+                                icon: const Icon(
+                                  Icons.share_rounded,
+                                  color: Colors.blueAccent,
+                                  size: 19,
+                                ),
+                                label: Text(
+                                  'Share',
+                                  softWrap: true,
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.spaceGrotesk(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 13,
+                                    horizontal: 12,
+                                  ),
+                                  side: const BorderSide(color: appLineStrong),
+                                  backgroundColor:
+                                      Colors.blueAccent.withValues(alpha: 0.12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
                               ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 13,
-                                horizontal: 12,
-                              ),
-                              side: const BorderSide(color: appLine),
-                              backgroundColor:
-                                  Colors.blueAccent.withValues(alpha: 0.15),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          );
+                            );
 
-                          final saveButton = ElevatedButton.icon(
-                            onPressed: () => _savePdf(context, liveDoc),
-                            icon: const Icon(
-                              Icons.picture_as_pdf,
-                              color: Colors.black,
-                              size: 19,
-                            ),
-                            label: Text(
-                              'Save PDF',
-                              softWrap: true,
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.spaceGrotesk(
-                                color: Colors.black,
-                                fontWeight: FontWeight.bold,
+                            final saveButton = PressableScale(
+                              pressedScale: 0.96,
+                              haptic: true,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _savePdf(context, liveDoc),
+                                icon: const Icon(
+                                  Icons.picture_as_pdf_rounded,
+                                  color: Colors.black,
+                                  size: 19,
+                                ),
+                                label: Text(
+                                  'Save PDF',
+                                  softWrap: true,
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.spaceGrotesk(
+                                    color: Colors.black,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: appAccent,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 13,
+                                    horizontal: 12,
+                                  ),
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
                               ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: appAccent,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 13,
-                                horizontal: 12,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                          );
+                            );
 
-                          if (stackButtons) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            if (stackButtons) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  shareButton,
+                                  const SizedBox(height: 10),
+                                  saveButton,
+                                ],
+                              );
+                            }
+
+                            return Row(
                               children: [
-                                shareButton,
-                                const SizedBox(height: 10),
-                                saveButton,
+                                Expanded(child: shareButton),
+                                const SizedBox(width: 12),
+                                Expanded(child: saveButton),
                               ],
                             );
-                          }
-
-                          return Row(
-                            children: [
-                              Expanded(child: shareButton),
-                              const SizedBox(width: 12),
-                              Expanded(child: saveButton),
-                            ],
-                          );
-                        },
-                      ),
+                          },
+                        ),
                       Consumer<AuthProvider>(
                         builder: (context, auth, child) {
                           if (!auth.isSignedIn) return const SizedBox.shrink();
@@ -523,6 +560,7 @@ class ExportScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
           ],
