@@ -88,6 +88,7 @@ signature, not a tic.
 - **Home:** single fixed-position "Scan document" button, amber, always
   visible above the fold. Fanned stack of past scans below it (see
   "Instant eye-catcher" above), muted, secondary until tapped.
+- **Scan feedback:** use actual opening, saving and library-insert stages (not invented percentages). Keep the busy scan control visible; disable repeat taps; respect large text and reduced motion. Recovery dialogs prioritize a plain-language result and one appropriate next action; keep technical details collapsed and copyable on request.
 - **Review:** segmented filter control (color/gray/B&W) is the only decision
   before save — no other options surfaced here.
 - **Export:** exactly two actions (Share, Save PDF). Do not add more without
@@ -95,6 +96,7 @@ signature, not a tic.
   is load-bearing for the "zero cognitive load" goal.
 - **Paywall:** one price, one CTA, one dismiss ("Not now"). No tier
   comparison tables.
+- **Export feedback:** retain a short recovery notice inline; keep existing supported actions, disable competing actions while any export is running, and distinguish image/PDF labels and cancellation/uncertain versus confirmed results. Do not treat a system share-sheet handoff as confirmed delivery.
 - **PDF viewer:** entered via shared-element transition from the thumbnail
   (see above). Keep its own chrome minimal — page indicator + the same two
   actions as Export (Share, Save), nothing else competing for attention.

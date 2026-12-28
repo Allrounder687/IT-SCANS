@@ -14,7 +14,7 @@ class ExportService {
   /// Saves the file to the public Downloads directory on Android (via
   /// MediaStore on Android 10+), Downloads/Documents on Desktop, or Documents
   /// on iOS.
-  Future<String> saveToDownloads(
+  Future<String?> saveToDownloads(
     String sourceFilePath,
     String preferredName,
   ) async {
@@ -59,7 +59,7 @@ class ExportService {
               : 'application/octet-stream',
         );
         if (uri == null) {
-          throw Exception('Save cancelled');
+          return null;
         }
         unawaited(_checkAndRequestReview());
         return uri.toString();

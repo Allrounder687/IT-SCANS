@@ -275,10 +275,12 @@ void main() {
       saveDirectoryProvider: () async => saveDir,
     );
 
-    final outcome = await service.scanWithDetails();
+    final progress = <ScannerProgress>[];
+    final outcome = await service.scanWithDetails(onProgress: progress.add);
 
     expect(outcome, isNull);
     expect(adapter.requestedModes, equals([ScannerMode.full]));
+    expect(progress, [ScannerProgress.openingScanner]);
   });
 
   test('falls back full -> baseWithFilter -> base and logs diagnostics',
@@ -403,6 +405,135 @@ void main() {
       expect(transform[4], closeTo(0, 0.001));
       expect(transform[5], closeTo(0, 0.001));
     }
+  });
+
+  test('reports both fallbacks and truthful progress for a recovered PDF',
+      () async {
+    final front = File(p.join(cacheDir.path, 'front.jpg'))
+      ..writeAsBytesSync(base64Decode(_frontJpeg));
+    final back = File(p.join(cacheDir.path, 'back.jpg'))
+      ..writeAsBytesSync(base64Decode(_backJpeg));
+    final progress = <ScannerProgress>[];
+    final adapter = _FakeScannerAdapter(
+      onScanWithMode: (_, mode) async {
+        if (mode == ScannerMode.full) {
+          throw const ScannerFailureException(
+            code: 'MODULE_UNAVAILABLE',
+            message: 'internal diagnostic',
+            diagnostics: {},
+          );
+        }
+        return RawScanResult(
+          pdfUri: '',
+          imageUris: [front.path, back.path],
+          pageCount: 2,
+        );
+      },
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+    final outcome = (await service.scanWithDetails(onProgress: progress.add))!;
+    expect(progress, [
+      ScannerProgress.openingScanner,
+      ScannerProgress.openingScanner,
+      ScannerProgress.savingPages,
+    ]);
+    expect(outcome.fallbackNotice, contains('Basic Filters'));
+    expect(outcome.fallbackNotice, contains('all 2 original pages'));
+    expect(outcome.fallbackNotice, isNot(contains('internal diagnostic')));
+    expect(outcome.document.pageCount, 2);
+  });
+
+  test('PDF persistence failure does not reopen the scanner after capture',
+      () async {
+    final source = File(p.join(cacheDir.path, 'missing.pdf'));
+    final adapter = _FakeScannerAdapter(
+      resultToReturn: PdfScanResult(pdfUri: source.path, pageCount: 2),
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+    await expectLater(
+      service.scanWithDetails(),
+      throwsA(
+        isA<ScannerFailureException>()
+            .having((e) => e.code, 'code', 'SCAN_PERSIST_FAILED'),
+      ),
+    );
+    expect(adapter.requestedModes, [ScannerMode.full]);
+    expect(await saveDir.list().isEmpty, isTrue);
+  });
+
+  test('post-capture parse failure is never retried automatically', () async {
+    final adapter = _FakeScannerAdapter(
+      onScanWithMode: (_, __) async {
+        throw const ScannerFailureException(
+          code: 'SCAN_RESULT_PARSE_FAILED',
+          message: 'internal result',
+          diagnostics: {},
+        );
+      },
+    );
+    final service = ScannerService(
+      scanner: adapter,
+      saveDirectoryProvider: () async => saveDir,
+    );
+    await expectLater(
+      service.scanWithDetails(),
+      throwsA(isA<ScannerFailureException>()),
+    );
+    expect(adapter.requestedModes, [ScannerMode.full]);
+  });
+
+  test('scanner feedback omits internals and offers only appropriate actions',
+      () {
+    ScannerFailureFeedback feedback(String code) =>
+        ScannerFailureFeedback.fromError(
+          ScannerFailureException(
+            code: code,
+            message: 'private /path/file.jpg',
+            diagnostics: const {'device': 'SECRET'},
+          ),
+        );
+    final incomplete = feedback('SCAN_IMAGE_RESULT_INCOMPLETE');
+    expect(incomplete.title, 'Scan incomplete');
+    expect(incomplete.message, contains('No incomplete scan was added'));
+    expect(incomplete.allowRetryWithoutFilters, isFalse);
+    expect(incomplete.allowImportOriginalPhoto, isTrue);
+    final storage = feedback('SCAN_PERSIST_FAILED');
+    expect(storage.message, contains('storage'));
+    expect(storage.allowRetryWithoutFilters, isFalse);
+    expect(storage.allowImportOriginalPhoto, isFalse);
+    final module = feedback('MODULE_UNAVAILABLE');
+    expect(module.message, contains('Google Play services'));
+    expect(module.allowRetryWithoutFilters, isTrue);
+    expect(module.allowImportOriginalPhoto, isTrue);
+    final unknown =
+        ScannerFailureFeedback.fromError(Exception('private /path/file.jpg'));
+    for (final value in [incomplete, storage, module, unknown]) {
+      expect(value.message, isNot(contains('private')));
+      expect(value.message, isNot(contains('SECRET')));
+    }
+    expect(unknown.allowRetryWithoutFilters, isFalse);
+    expect(unknown.allowImportOriginalPhoto, isFalse);
+  });
+
+  test('progress callback failure cannot discard a valid scan', () async {
+    final source = File(p.join(cacheDir.path, 'valid.pdf'))
+      ..writeAsBytesSync([1, 2, 3]);
+    final service = ScannerService(
+      scanner: _FakeScannerAdapter(
+        resultToReturn: PdfScanResult(pdfUri: source.path, pageCount: 1),
+      ),
+      saveDirectoryProvider: () async => saveDir,
+    );
+    final outcome = (await service.scanWithDetails(
+      onProgress: (_) => throw StateError('UI unavailable'),
+    ))!;
+    expect(await File(outcome.document.filePath).readAsBytes(), [1, 2, 3]);
   });
 
   test('retains EXIF orientation and full-page geometry in rebuilt PDF',

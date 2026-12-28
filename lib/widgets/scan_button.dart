@@ -7,11 +7,13 @@ import 'pressable_scale.dart';
 class ScanButton extends StatefulWidget {
   final VoidCallback? onPressed;
   final bool isBusy;
+  final String busyLabel;
 
   const ScanButton({
     super.key,
     this.onPressed,
     this.isBusy = false,
+    this.busyLabel = 'Opening scanner…',
   });
 
   @override
@@ -23,19 +25,21 @@ class _ScanButtonState extends State<ScanButton>
   AnimationController? _shimmerController;
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.isBusy) {
-      _startShimmer();
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncShimmer();
   }
 
   @override
   void didUpdateWidget(covariant ScanButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isBusy && !oldWidget.isBusy) {
-      _startShimmer();
-    } else if (!widget.isBusy && oldWidget.isBusy) {
+    if (widget.isBusy != oldWidget.isBusy) _syncShimmer();
+  }
+
+  void _syncShimmer() {
+    if (widget.isBusy && !MediaQuery.disableAnimationsOf(context)) {
+      if (_shimmerController?.isAnimating != true) _startShimmer();
+    } else {
       _stopShimmer();
     }
   }
@@ -71,7 +75,7 @@ class _ScanButtonState extends State<ScanButton>
         pressedScale: 0.975,
         haptic: true,
         child: AnimatedOpacity(
-          duration: AppMotion.fast,
+          duration: disableAnimations ? Duration.zero : AppMotion.fast,
           opacity: isEnabled || widget.isBusy ? 1.0 : 0.65,
           child: Container(
             constraints: BoxConstraints(
@@ -135,18 +139,23 @@ class _ScanButtonState extends State<ScanButton>
                 Semantics(
                   button: true,
                   enabled: isEnabled,
-                  label: widget.isBusy ? 'Opening scanner' : 'Scan document',
+                  liveRegion: widget.isBusy,
+                  excludeSemantics: true,
+                  label: widget.isBusy ? widget.busyLabel : 'Scan document',
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 10,
                     ),
                     child: AnimatedSwitcher(
-                      duration: AppMotion.fast,
+                      duration:
+                          disableAnimations ? Duration.zero : AppMotion.fast,
                       switchInCurve: AppMotion.enter,
                       switchOutCurve: AppMotion.exit,
                       child: Row(
-                        key: ValueKey<bool>(widget.isBusy),
+                        key: ValueKey<String>(
+                          widget.isBusy ? widget.busyLabel : 'ready',
+                        ),
                         mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -169,7 +178,7 @@ class _ScanButtonState extends State<ScanButton>
                           Flexible(
                             child: Text(
                               widget.isBusy
-                                  ? 'Opening scanner...'
+                                  ? widget.busyLabel
                                   : 'Scan document',
                               softWrap: true,
                               maxLines: 2,

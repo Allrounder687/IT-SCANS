@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -16,48 +15,109 @@ import '../../widgets/app_pdf_viewer.dart';
 import '../../widgets/biometric_wrapper.dart';
 import '../../widgets/pressable_scale.dart';
 
-class ExportScreen extends StatelessWidget {
+class ExportScreen extends StatefulWidget {
   final ScanDocument document;
-  final ExportService _exportService = ExportService();
+  final String? scanNotice;
+  final ExportService? exportService;
+  final Future<ShareResult> Function(ScanDocument)? shareDocument;
 
-  ExportScreen({super.key, required this.document});
+  const ExportScreen({
+    super.key,
+    required this.document,
+    this.scanNotice,
+    this.exportService,
+    this.shareDocument,
+  });
 
-  Future<void> _shareDocument(ScanDocument doc) async {
-    await BiometricWrapper.runWithAuthBypass(
-      () => SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(doc.filePath)],
-          text: 'Here is the scanned document: ${doc.name}',
-        ),
-      ),
-    );
+  @override
+  State<ExportScreen> createState() => _ExportScreenState();
+}
+
+class _ExportScreenState extends State<ExportScreen> {
+  late final ExportService _exportService =
+      widget.exportService ?? ExportService();
+  String? _busyLabel;
+
+  void _showResult(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _savePdf(BuildContext context, ScanDocument doc) async {
+  Future<void> _runAction(
+    String busyLabel,
+    Future<String> Function() action, {
+    required String failureMessage,
+  }) async {
+    // Guard synchronously as well as disabling controls on the next frame.
+    if (_busyLabel != null || !mounted) return;
+    setState(() => _busyLabel = busyLabel);
     try {
-      await _exportService.saveToDownloads(
-        doc.filePath,
-        'IT_SCANS_${doc.name}_${doc.id}',
-      );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Saved successfully to Downloads!')),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save: $e')),
-        );
-      }
+      final result = await action();
+      _showResult(result);
+    } catch (_) {
+      _showResult(failureMessage);
+    } finally {
+      if (mounted) setState(() => _busyLabel = null);
     }
   }
 
-  Future<void> _sendToUser(BuildContext context, ScanDocument doc) async {
+  Future<void> _shareDocument(ScanDocument doc) => _runAction(
+        'Opening share options…',
+        () async {
+          final result = await BiometricWrapper.runWithAuthBypass(
+            () =>
+                widget.shareDocument?.call(doc) ??
+                SharePlus.instance.share(
+                  ShareParams(
+                    files: [XFile(doc.filePath)],
+                    text: 'Here is the scanned document: ${doc.name}',
+                  ),
+                ),
+          );
+          switch (result.status) {
+            case ShareResultStatus.success:
+              return 'Share option selected. Check the receiving app to confirm delivery.';
+            case ShareResultStatus.dismissed:
+              return 'Share cancelled.';
+            case ShareResultStatus.unavailable:
+              return 'Share options closed. Completion could not be confirmed.';
+          }
+        },
+        failureMessage: 'Could not confirm sharing. Check the selected app.',
+      );
+
+  Future<void> _saveDocument(ScanDocument doc, bool isPdf) => _runAction(
+        'Saving ${isPdf ? 'PDF' : 'image'}…',
+        () async {
+          final savedLocation = await BiometricWrapper.runWithAuthBypass(
+            () => _exportService.saveToDownloads(
+              doc.filePath,
+              'IT_SCANS_${doc.name}_${doc.id}',
+            ),
+          );
+          if (savedLocation == null) return 'Save cancelled.';
+          final format = isPdf ? 'PDF' : 'Image';
+          if (Platform.isAndroid) return '$format saved to Downloads.';
+          if (Platform.isIOS) return '$format saved to app Documents.';
+          return '$format saved to your selected location.';
+        },
+        failureMessage: 'Could not save the file. Check storage and try again.',
+      );
+
+  Future<void> _sendToUser(ScanDocument doc) => _runAction(
+        'Preparing to send…',
+        () => _chooseAndSend(doc),
+        failureMessage:
+            'Could not confirm sending. Check the recipient before trying again.',
+      );
+
+  Future<String> _chooseAndSend(ScanDocument doc) async {
     final prefs = await SharedPreferences.getInstance();
     List<String> recentContacts = prefs.getStringList('recent_contacts') ?? [];
 
-    if (!context.mounted) return;
+    if (!mounted) return 'Send cancelled.';
 
     final email = await showModalBottomSheet<String>(
       context: context,
@@ -164,7 +224,7 @@ class ExportScreen extends StatelessWidget {
 
     String? finalEmail;
 
-    if (email == 'NEW_CONTACT' && context.mounted) {
+    if (email == 'NEW_CONTACT' && mounted) {
       finalEmail = await showDialog<String>(
         context: context,
         builder: (context) => const _EmailRecipientDialog(),
@@ -173,7 +233,7 @@ class ExportScreen extends StatelessWidget {
       finalEmail = email;
     }
 
-    if (finalEmail != null && finalEmail.isNotEmpty && context.mounted) {
+    if (finalEmail != null && finalEmail.isNotEmpty && mounted) {
       final shareService = FirebaseShareService(
         syncService: context.read<AuthProvider>().syncService,
       );
@@ -185,55 +245,47 @@ class ExportScreen extends StatelessWidget {
         await prefs.setStringList('recent_contacts', recentContacts);
       }
 
-      if (!context.mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.clearSnackBars();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Sending document...', style: GoogleFonts.inter()),
-        ),
+      if (!mounted) return 'Send cancelled.';
+      setState(() => _busyLabel = 'Sending document…');
+      await shareService.shareDocument(
+        doc.filePath,
+        '${doc.name}.pdf',
+        finalEmail,
       );
-
-      try {
-        await shareService.shareDocument(
-          doc.filePath,
-          '${doc.name}.pdf',
-          finalEmail,
-        );
-
-        if (context.mounted) {
-          messenger.clearSnackBars();
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                'Document sent to $finalEmail successfully!',
-                style: GoogleFonts.inter(color: Colors.black),
-              ),
-              backgroundColor: appAccent,
-            ),
-          );
-        }
-      } catch (e) {
-        if (context.mounted) {
-          final errorMsg = e.toString().replaceAll('Exception: ', '');
-          messenger.clearSnackBars();
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text('Failed: $errorMsg', style: GoogleFonts.inter()),
-            ),
-          );
-        }
-      }
+      return 'Document sent to the inbox for $finalEmail.';
     }
+    return 'Send cancelled.';
   }
+
+  Future<void> _backupDocument(ScanDocument doc, AuthProvider auth) =>
+      _runAction(
+        'Backing up document…',
+        () async {
+          final driveId = await auth.syncService.uploadDocument(doc);
+          if (driveId == null) {
+            return 'Backup could not be confirmed. Check Drive.';
+          }
+          if (mounted) {
+            await context.read<LibraryProvider>().updateSyncStatus(
+                  doc.id,
+                  true,
+                  driveId: driveId,
+                );
+          }
+          return 'Document backed up to Google Drive.';
+        },
+        failureMessage: 'Could not confirm backup. Check Google Drive.',
+      );
 
   @override
   Widget build(BuildContext context) {
     final layout = AppLayout.of(context);
     final liveDoc = context.select<LibraryProvider, ScanDocument>(
-      (library) => library.findById(document.id) ?? document,
+      (library) => library.findById(widget.document.id) ?? widget.document,
     );
     final isPdf = liveDoc.filePath.toLowerCase().endsWith('.pdf');
+    final pageCount = isPdf ? liveDoc.pageCount : 1;
+    final busy = _busyLabel != null;
 
     return Scaffold(
       appBar: AppBar(
@@ -360,11 +412,50 @@ class ExportScreen extends StatelessWidget {
                             border: Border.all(color: appLine),
                           ),
                           child: Text(
-                            '${liveDoc.pageCount} page(s)${isPdf && liveDoc.pageCount > 1 ? ' • swipe left/right' : ''}',
+                            '${pageCount == 1 ? '1 page' : '$pageCount pages'}${isPdf && pageCount > 1 ? ' • swipe left/right' : ''}',
                             textAlign: TextAlign.center,
                             style: monoMetaStyle(fontSize: 11.5),
                           ),
                         ),
+                        if (widget.scanNotice case final notice?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                notice,
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(color: Colors.white),
+                              ),
+                            ),
+                          ),
+                        if (_busyLabel case final label?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Row(
+                                children: [
+                                  const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      label,
+                                      style: GoogleFonts.inter(
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         SizedBox(height: layout.isCompactHeight ? 14 : 18),
                         Builder(
                           builder: (context) {
@@ -377,7 +468,8 @@ class ExportScreen extends StatelessWidget {
                               pressedScale: 0.96,
                               haptic: true,
                               child: OutlinedButton.icon(
-                                onPressed: () => _shareDocument(liveDoc),
+                                onPressed:
+                                    busy ? null : () => _shareDocument(liveDoc),
                                 icon: const Icon(
                                   Icons.share_rounded,
                                   color: Colors.blueAccent,
@@ -413,14 +505,18 @@ class ExportScreen extends StatelessWidget {
                               pressedScale: 0.96,
                               haptic: true,
                               child: ElevatedButton.icon(
-                                onPressed: () => _savePdf(context, liveDoc),
-                                icon: const Icon(
-                                  Icons.picture_as_pdf_rounded,
+                                onPressed: busy
+                                    ? null
+                                    : () => _saveDocument(liveDoc, isPdf),
+                                icon: Icon(
+                                  isPdf
+                                      ? Icons.picture_as_pdf_rounded
+                                      : Icons.image_outlined,
                                   color: Colors.black,
                                   size: 19,
                                 ),
                                 label: Text(
-                                  'Save PDF',
+                                  isPdf ? 'Save PDF' : 'Save image',
                                   softWrap: true,
                                   maxLines: 2,
                                   textAlign: TextAlign.center,
@@ -464,103 +560,91 @@ class ExportScreen extends StatelessWidget {
                             );
                           },
                         ),
-                      Consumer<AuthProvider>(
-                        builder: (context, auth, child) {
-                          if (!auth.isSignedIn) return const SizedBox.shrink();
+                        Consumer<AuthProvider>(
+                          builder: (context, auth, child) {
+                            if (!auth.isSignedIn) {
+                              return const SizedBox.shrink();
+                            }
 
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: () async {
-                                  final driveId = await auth.syncService
-                                      .uploadDocument(liveDoc);
-                                  if (context.mounted) {
-                                    if (driveId != null) {
-                                      unawaited(
-                                        context
-                                            .read<LibraryProvider>()
-                                            .updateSyncStatus(
-                                              liveDoc.id,
-                                              true,
-                                              driveId: driveId,
-                                            ),
-                                      );
-                                    }
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          driveId != null
-                                              ? 'Backed up to Google Drive!'
-                                              : 'Failed to backup to Drive',
-                                          style: GoogleFonts.inter(),
-                                        ),
-                                        backgroundColor: driveId != null
-                                            ? Colors.green
-                                            : Colors.red,
-                                        duration: const Duration(seconds: 2),
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(
-                                  Icons.cloud_upload,
-                                  color: appAccent,
-                                  size: 19,
-                                ),
-                                label: Text(
-                                  'Backup to Drive',
-                                  style: GoogleFonts.spaceGrotesk(
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: OutlinedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () => _backupDocument(liveDoc, auth),
+                                  icon: const Icon(
+                                    Icons.cloud_upload,
+                                    color: appAccent,
+                                    size: 19,
                                   ),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: const BorderSide(color: appLine),
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                  label: Text(
+                                    'Backup to Drive',
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(color: appLine),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
                                   ),
                                 ),
                               ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: busy || !isPdf
+                                ? null
+                                : () => _sendToUser(liveDoc),
+                            icon: const Icon(
+                              Icons.send_rounded,
+                              color: Colors.blueAccent,
+                              size: 19,
                             ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _sendToUser(context, liveDoc),
-                          icon: const Icon(
-                            Icons.send_rounded,
-                            color: Colors.blueAccent,
-                            size: 19,
-                          ),
-                          label: Text(
-                            'Direct Send to User',
-                            style: GoogleFonts.spaceGrotesk(
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                            label: Text(
+                              isPdf
+                                  ? 'Direct Send to User'
+                                  : 'Direct Send (PDF only)',
+                              style: GoogleFonts.spaceGrotesk(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
                             ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(color: appLine),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: appLine),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                        if (!isPdf)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              'Use Share to send an image.',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(color: appTextMuted),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
               ),
             ),
           ],

@@ -27,6 +27,7 @@ import '../../widgets/document_grid_card.dart';
 import '../../widgets/fanned_stack_layout.dart';
 import '../../widgets/pressable_scale.dart';
 import '../../widgets/scan_button.dart';
+import '../../widgets/scan_recovery_dialog.dart';
 import '../export/export_screen.dart';
 import '../inbox/inbox_screen.dart';
 import '../paywall/paywall_screen.dart';
@@ -34,10 +35,11 @@ import '../settings/settings_screen.dart';
 
 enum ViewMode { stack, list, grid }
 
-enum _ScanRecoveryAction { retryWithoutFilters, importOriginalPhoto }
-
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.scannerService, this.pickOriginalPhoto});
+
+  final ScannerService? scannerService;
+  final Future<XFile?> Function()? pickOriginalPhoto;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -46,12 +48,13 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   bool _isSelectionMode = false;
   final Set<String> _selectedDocs = {};
-  final _scannerService = ScannerService();
+  late final ScannerService _scannerService;
   final _ocrService = OcrService();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   bool _isSearchFocused = false;
   bool _isScanning = false;
+  String _scanBusyLabel = 'Opening scanner…';
   ViewMode _viewMode = ViewMode.stack;
   bool _isUiVisible = true;
   BannerAd? _bannerAd;
@@ -62,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _scannerService = widget.scannerService ?? ScannerService();
     _searchFocusNode.addListener(_onSearchFocusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -137,7 +141,9 @@ class _HomeScreenState extends State<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Recovered ${recovered.length} scanned document(s)!',
+            recovered.length == 1
+                ? 'Recovered 1 document and added it to your library.'
+                : 'Recovered ${recovered.length} documents and added them to your library.',
             style: GoogleFonts.inter(color: Colors.black),
           ),
           backgroundColor: appAccent,
@@ -327,9 +333,14 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
-    setState(() => _isScanning = true);
+    setState(() {
+      _isScanning = true;
+      _scanBusyLabel = 'Opening scanner…';
+      _isUiVisible = true;
+    });
     var shouldRetryWithoutFilters = false;
     var shouldImportOriginalPhoto = false;
+    var addedToLibrary = false;
 
     try {
       final monetization = context.read<MonetizationProvider>();
@@ -348,7 +359,17 @@ class _HomeScreenState extends State<HomeScreen> {
       final auth = context.read<AuthProvider>();
 
       final outcome = await BiometricWrapper.runWithAuthBypass(
-        () => _scannerService.scanWithDetails(preferredMode: modeOverride),
+        () => _scannerService.scanWithDetails(
+          preferredMode: modeOverride,
+          onProgress: (progress) {
+            if (!mounted) return;
+            setState(() {
+              _scanBusyLabel = progress == ScannerProgress.savingPages
+                  ? 'Saving captured pages…'
+                  : 'Opening scanner…';
+            });
+          },
+        ),
       );
       if (outcome != null) {
         final doc = outcome.document;
@@ -362,7 +383,11 @@ class _HomeScreenState extends State<HomeScreen> {
           subfolder: selectedSubfolder,
         );
 
+        if (mounted) {
+          setState(() => _scanBusyLabel = 'Adding to library…');
+        }
         await library.addDocument(updatedDoc);
+        addedToLibrary = true;
         await monetization.incrementScanCount();
 
         if (auth.isSignedIn && auth.autoSync) {
@@ -394,21 +419,6 @@ class _HomeScreenState extends State<HomeScreen> {
         }
 
         if (mounted) {
-          if (outcome.fallbackNotice != null) {
-            final messenger = ScaffoldMessenger.of(context);
-            messenger.clearSnackBars();
-            messenger.showSnackBar(
-              SnackBar(
-                content: Text(
-                  outcome.fallbackNotice!,
-                  style: GoogleFonts.inter(color: Colors.black),
-                ),
-                backgroundColor: appAccent,
-                duration: const Duration(seconds: 4),
-              ),
-            );
-          }
-
           if (monetization.isAdSupported &&
               !monetization.isPremium &&
               (monetization.scanCount % 2 == 0) &&
@@ -420,7 +430,10 @@ class _HomeScreenState extends State<HomeScreen> {
           await Navigator.push(
             context,
             AppPageRoute(
-              builder: (context) => ExportScreen(document: updatedDoc),
+              builder: (context) => ExportScreen(
+                document: updatedDoc,
+                scanNotice: outcome.fallbackNotice,
+              ),
             ),
           );
         }
@@ -428,9 +441,8 @@ class _HomeScreenState extends State<HomeScreen> {
         unawaited(_analyzeAndUpdateDocument(updatedDoc, library));
       }
     } catch (e, st) {
-      final summary = e is ScannerFailureException
-          ? e.formattedSummary
-          : e.toString();
+      final summary =
+          e is ScannerFailureException ? e.formattedSummary : e.toString();
       await ScannerService.recordDiagnosticLog(
         'home_scan_failed',
         mode: modeOverride,
@@ -439,21 +451,29 @@ class _HomeScreenState extends State<HomeScreen> {
         details: e is ScannerFailureException ? e.diagnostics : null,
       );
       if (mounted) {
-        final action = await _showScanRecoveryDialog(
-          summary,
-          allowRetryWithoutFilters: modeOverride != ScannerMode.base,
+        final feedback = addedToLibrary
+            ? const ScannerFailureFeedback(
+                title: 'Document saved',
+                message:
+                    'Your document is in the library, but the following step could not finish. Open it from the library to continue.',
+              )
+            : ScannerFailureFeedback.fromError(e);
+        final action = await showDialog<ScanRecoveryAction>(
+          context: context,
+          builder: (_) => ScanRecoveryDialog(
+            feedback: feedback,
+            diagnostic: summary,
+            canRetryWithoutFilters: modeOverride != ScannerMode.base,
+          ),
         );
-        if (action == _ScanRecoveryAction.retryWithoutFilters) {
+        if (action == ScanRecoveryAction.retryWithoutFilters) {
           shouldRetryWithoutFilters = true;
-        } else if (action == _ScanRecoveryAction.importOriginalPhoto) {
+        } else if (action == ScanRecoveryAction.importOriginalPhoto) {
           shouldImportOriginalPhoto = true;
         }
       }
     } finally {
-      if (mounted) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-        if (mounted) setState(() => _isScanning = false);
-      }
+      if (mounted) setState(() => _isScanning = false);
     }
 
     if (!mounted) return;
@@ -464,115 +484,23 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<_ScanRecoveryAction?> _showScanRecoveryDialog(
-    String errorSummary, {
-    required bool allowRetryWithoutFilters,
-  }) {
-    return showDialog<_ScanRecoveryAction>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: appSurface,
-        title: Text(
-          'Scanner Error',
-          style: GoogleFonts.spaceGrotesk(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'The built-in scanner hit an error. You can skip filters or import the original photo directly to continue to export.',
-                style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: appBackground,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: appLine),
-                ),
-                child: SelectableText(
-                  errorSummary,
-                  style: GoogleFonts.jetBrainsMono(
-                    color: appTextMuted,
-                    fontSize: 11,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: errorSummary));
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Diagnostic copied to clipboard',
-                      style: GoogleFonts.inter(),
-                    ),
-                  ),
-                );
-              }
-            },
-            child: Text(
-              'Copy Error',
-              style: GoogleFonts.inter(color: appTextMuted),
-            ),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, _ScanRecoveryAction.importOriginalPhoto),
-            child: Text(
-              'Import Original',
-              style: GoogleFonts.inter(color: Colors.white),
-            ),
-          ),
-          if (allowRetryWithoutFilters)
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: appAccent,
-                foregroundColor: Colors.black,
-              ),
-              onPressed: () => Navigator.pop(
-                context,
-                _ScanRecoveryAction.retryWithoutFilters,
-              ),
-              child: Text(
-                'Retry No Filters',
-                style: GoogleFonts.inter(fontWeight: FontWeight.bold),
-              ),
-            )
-          else
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(
-                'Close',
-                style: GoogleFonts.inter(color: appAccent),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _importOriginalPhotoToExport() async {
+    if (!mounted || _isScanning) return;
     final libraryProvider = context.read<LibraryProvider>();
-    final pickedFile = await BiometricWrapper.runWithAuthBypass(
-      () => ImagePicker().pickImage(source: ImageSource.gallery),
-    );
-    if (pickedFile == null) return;
-
+    setState(() {
+      _isScanning = true;
+      _scanBusyLabel = 'Choosing a photo…';
+    });
     try {
-      final savedDoc = await _persistPickedImage(pickedFile, libraryProvider, 0);
+      final pickedFile = await BiometricWrapper.runWithAuthBypass(
+        () =>
+            widget.pickOriginalPhoto?.call() ??
+            ImagePicker().pickImage(source: ImageSource.gallery),
+      );
+      if (pickedFile == null) return;
+      if (mounted) setState(() => _scanBusyLabel = 'Saving photo…');
+      final savedDoc =
+          await _persistPickedImage(pickedFile, libraryProvider, 0);
       if (mounted) {
         await Navigator.push(
           context,
@@ -590,10 +518,15 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error importing photo: $e', style: GoogleFonts.inter()),
+            content: Text(
+              'Could not import the photo. Check photo access and available storage, then try again.',
+              style: GoogleFonts.inter(),
+            ),
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isScanning = false);
     }
   }
 
@@ -1526,7 +1459,14 @@ class _HomeScreenState extends State<HomeScreen> {
             return Center(
               child: Padding(
                 padding: EdgeInsets.only(bottom: listBottomPadding),
-                child: _buildEmptyState(layout),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: _buildEmptyState(
+                      layout,
+                      showIllustration: constraints.maxHeight >= 210,
+                    ),
+                  ),
+                ),
               ),
             );
           }
@@ -1665,19 +1605,21 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildEmptyState(AppLayout layout) {
+  Widget _buildEmptyState(AppLayout layout, {required bool showIllustration}) {
     final compact = layout.isCompactHeight;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          width: compact ? 84 : 102,
-          height: compact ? 104 : 124,
-          child: CustomPaint(
-            painter: _ViewfinderEmptyPainter(),
+        if (showIllustration) ...[
+          SizedBox(
+            width: compact ? 84 : 102,
+            height: compact ? 104 : 124,
+            child: CustomPaint(
+              painter: _ViewfinderEmptyPainter(),
+            ),
           ),
-        ),
-        SizedBox(height: compact ? 14 : 20),
+          SizedBox(height: compact ? 14 : 20),
+        ],
         Text(
           'No documents yet',
           textAlign: TextAlign.center,
@@ -1760,8 +1702,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       AnimatedSlide(
                         duration: AppMotion.normal,
-                        offset:
-                            _isUiVisible ? Offset.zero : const Offset(0, 1.5),
+                        offset: _isUiVisible || _isScanning
+                            ? Offset.zero
+                            : const Offset(0, 1.5),
                         curve: AppMotion.enter,
                         child: Container(
                           decoration: BoxDecoration(
@@ -1784,6 +1727,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           child: ScanButton(
                             isBusy: _isScanning,
+                            busyLabel: _scanBusyLabel,
                             onPressed: _isScanning ? null : () => _startScan(),
                           ),
                         ),
@@ -1853,7 +1797,11 @@ class _ViewfinderEmptyPainter extends CustomPainter {
     canvas.translate(w * 0.5, h * 0.5);
     canvas.rotate(-0.085);
     final backRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: const Offset(-4, 2), width: w * 0.72, height: h * 0.84),
+      Rect.fromCenter(
+        center: const Offset(-4, 2),
+        width: w * 0.72,
+        height: h * 0.84,
+      ),
       const Radius.circular(8),
     );
     canvas.drawRRect(backRect, Paint()..color = appSurface);
@@ -1868,7 +1816,11 @@ class _ViewfinderEmptyPainter extends CustomPainter {
 
     // Front paper card.
     final cardRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: Offset(w * 0.5, h * 0.5), width: w * 0.72, height: h * 0.84),
+      Rect.fromCenter(
+        center: Offset(w * 0.5, h * 0.5),
+        width: w * 0.72,
+        height: h * 0.84,
+      ),
       const Radius.circular(8),
     );
     canvas.drawRRect(cardRect, Paint()..color = appSurfaceElevated);
@@ -1886,10 +1838,26 @@ class _ViewfinderEmptyPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 3.0;
     final lx = w * 0.27;
-    canvas.drawLine(Offset(lx, h * 0.31), Offset(w * 0.62, h * 0.31), linePaint);
-    canvas.drawLine(Offset(lx, h * 0.43), Offset(w * 0.73, h * 0.43), linePaint);
-    canvas.drawLine(Offset(lx, h * 0.54), Offset(w * 0.68, h * 0.54), linePaint);
-    canvas.drawLine(Offset(lx, h * 0.65), Offset(w * 0.55, h * 0.65), linePaint);
+    canvas.drawLine(
+      Offset(lx, h * 0.31),
+      Offset(w * 0.62, h * 0.31),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(lx, h * 0.43),
+      Offset(w * 0.73, h * 0.43),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(lx, h * 0.54),
+      Offset(w * 0.68, h * 0.54),
+      linePaint,
+    );
+    canvas.drawLine(
+      Offset(lx, h * 0.65),
+      Offset(w * 0.55, h * 0.65),
+      linePaint,
+    );
 
     // Signature thin amber scanner corner brackets.
     final cornerPaint = Paint()

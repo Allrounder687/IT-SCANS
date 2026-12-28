@@ -29,6 +29,7 @@
 ## What's in progress
 
 - Finalizing tests and preparing the app bundle for the Google Play Store submission.
+- Unreleased scan and export UX follow-up: actual progress states, clearer recoverable failures and preserved inline recovery notices, safe export busy/result states, and compact large-text empty layout. Flutter 3.44.8 analyzer clean, all 52 Flutter tests pass (21 scanner service, 5 export feedback, 10 general widget tests, plus other tests). Full app and device acceptance remains pending; no changes to master, Play tracks, or installed production app.
 - The 1.0.13+13 Android alpha upload job completed on 2026-12-27; tester delivery and in-place device acceptance remain unverified.
 - Unreleased JPEG-only multipage recovery patch: Flutter 3.44.8 analyzer clean, all 39 Flutter tests passed (16 scanner tests). Independent PDF extraction/rendering confirmed FRONT/BACK page order, exact JPEG byte preservation and EXIF rotation. Native recovery helper, four instrumentation tests and changed ML Kit API bindings compiled against Android API 36/Kotlin 2.3.20. A separately installed QA harness, using byte-identical helper and test sources from commit `72d2007`, passed all four Android instrumentation tests on a physical Galaxy S21 (`OK (4 tests)`, 0.436 s). This verifies native storage and PDF rendering, not the full app's scanner callback or recovery UI. Full Android app build and integrated device acceptance remain required. No change to the active Play track or app version.
 

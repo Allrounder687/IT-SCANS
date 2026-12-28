@@ -67,6 +67,9 @@ class RawScanResult {
   final bool fellBackFromPdf;
 }
 
+/// Real stages of a scan, without invented percentages or timing estimates.
+enum ScannerProgress { openingScanner, savingPages }
+
 /// Successful scan outcome returned by [ScannerService.scanWithDetails].
 class ScanOutcome {
   const ScanOutcome({
@@ -117,6 +120,87 @@ class ScannerFailureException implements Exception {
 
   @override
   String toString() => formattedSummary;
+}
+
+/// Safe, actionable scanner feedback for the UI. Technical details remain in
+/// [ScannerFailureException.formattedSummary] and the diagnostic log.
+class ScannerFailureFeedback {
+  const ScannerFailureFeedback({
+    required this.title,
+    required this.message,
+    this.allowRetryWithoutFilters = false,
+    this.allowImportOriginalPhoto = false,
+  });
+
+  final String title;
+  final String message;
+  final bool allowRetryWithoutFilters;
+  final bool allowImportOriginalPhoto;
+
+  static const _beforeCapture = {
+    'MODULE_UNAVAILABLE',
+    'SCAN_CLIENT_INIT_FAILED',
+    'SCAN_LAUNCH_FAILED',
+    'SCAN_START_FAILED',
+  };
+
+  factory ScannerFailureFeedback.fromError(Object error) {
+    final code = error is ScannerFailureException ? error.code : null;
+    switch (code) {
+      case 'SCAN_IMAGE_RESULT_INCOMPLETE':
+      case 'SCAN_RESULT_EMPTY':
+      case 'SCAN_RESULT_PARSE_FAILED':
+        return const ScannerFailureFeedback(
+          title: 'Scan incomplete',
+          message: 'The scanner could not return a complete document. '
+              'No incomplete scan was added. Start a new scan or import '
+              'an original photo if you have it.',
+          allowImportOriginalPhoto: true,
+        );
+      case 'SCAN_IMAGE_PERSIST_FAILED':
+      case 'SCAN_PERSIST_FAILED':
+        return const ScannerFailureFeedback(
+          title: 'Scan could not be saved',
+          message: 'Your scan could not be saved in full. Check available '
+              'storage and your save location before starting another scan.',
+        );
+      case 'MODULE_UNAVAILABLE':
+        return const ScannerFailureFeedback(
+          title: 'Scanner setup unavailable',
+          message: 'The scanner could not prepare its scanning tools. '
+              'Check your connection and Google Play services updates, '
+              'or import an original photo.',
+          allowRetryWithoutFilters: true,
+          allowImportOriginalPhoto: true,
+        );
+      case 'SCAN_CLIENT_INIT_FAILED':
+      case 'SCAN_START_FAILED':
+      case 'SCAN_LAUNCH_FAILED':
+        return const ScannerFailureFeedback(
+          title: 'Scanner could not open',
+          message: 'The scanner could not start. You can try again without '
+              'filters or import an original photo.',
+          allowRetryWithoutFilters: true,
+          allowImportOriginalPhoto: true,
+        );
+      case 'SCAN_IN_PROGRESS':
+        return const ScannerFailureFeedback(
+          title: 'Scanner already open',
+          message: 'Finish or close the current scan before starting another.',
+        );
+      case 'NO_ACTIVITY':
+        return const ScannerFailureFeedback(
+          title: 'Scanner unavailable',
+          message: 'Return to the app and try opening the scanner again.',
+        );
+      default:
+        return const ScannerFailureFeedback(
+          title: 'Scan could not finish',
+          message: 'Check your library before starting another scan. '
+              'You can copy diagnostics if you need help.',
+        );
+    }
+  }
 }
 
 /// Abstraction over the underlying document scanner implementation for testability.
@@ -350,15 +434,25 @@ class ScannerService {
   Future<ScanOutcome?> scanWithDetails({
     int maxPages = defaultMaxPages,
     ScannerMode? preferredMode,
+    void Function(ScannerProgress)? onProgress,
   }) async {
     final requestedMode = preferredMode ?? await getPreferredMode();
     final chain = requestedMode.fallbackChain;
     ScannerFailureException? lastFailure;
+    void emitProgress(ScannerProgress progress) {
+      try {
+        onProgress?.call(progress);
+      } catch (_) {
+        // Feedback is advisory; a UI callback must not interrupt persistence.
+        debugPrint('[ITSCANS_SCANNER] Progress callback failed');
+      }
+    }
 
     try {
       await _notifyAndroidScanStarted();
       for (final mode in chain) {
         try {
+          emitProgress(ScannerProgress.openingScanner);
           final result = await _scanner.scanWithMode(
             maxPages: maxPages,
             mode: mode,
@@ -367,18 +461,38 @@ class ScannerService {
             return null;
           }
 
-          final persisted = await _persistScanResult(result, mode);
+          emitProgress(ScannerProgress.savingPages);
+          final ScanDocument persisted;
+          try {
+            persisted = await _persistScanResult(result, mode);
+          } on ScannerFailureException {
+            rethrow;
+          } catch (error) {
+            throw ScannerFailureException(
+              code: 'SCAN_PERSIST_FAILED',
+              message: 'Could not persist the captured scan.',
+              diagnostics: {
+                'scannerMode': mode.key,
+                'exceptionType': error.runtimeType.toString(),
+              },
+              cause: error,
+            );
+          }
           final fellBackFromPdf = result.fellBackFromPdf ||
               (result.pdfUri.isEmpty && result.imageUris.isNotEmpty);
-          String? notice;
+          final notices = <String>[];
           if (mode != requestedMode) {
-            notice =
-                'Filter mode fell back to ${mode.label} after an error. Your scan was saved safely.';
-          } else if (fellBackFromPdf) {
-            notice = persisted.filePath.toLowerCase().endsWith('.pdf')
-                ? 'PDF export failed inside the scanner, but all ${persisted.pageCount} original pages were saved in a new PDF.'
-                : 'PDF export failed inside the scanner, so the original page image was saved instead.';
+            notices.add('Saved using ${mode.label} instead of '
+                '${requestedMode.label}.');
           }
+          if (fellBackFromPdf) {
+            notices.add(
+              persisted.filePath.toLowerCase().endsWith('.pdf')
+                  ? 'PDF export failed inside the scanner, but all ${persisted.pageCount} original pages were saved in a new PDF.'
+                  : 'PDF export failed inside the scanner, so the original page image was saved instead.',
+            );
+          }
+          final notice = notices.isEmpty ? null : notices.join(' ');
 
           if (mode != requestedMode || fellBackFromPdf) {
             await recordDiagnosticLog(
@@ -412,8 +526,7 @@ class ScannerService {
           // The scanner already returned captured pages. A storage/recovery
           // failure is not a scanner-mode error; reopening the scanner would
           // discard that capture and could disguise the failed save.
-          if (e.code == 'SCAN_IMAGE_RESULT_INCOMPLETE' ||
-              e.code == 'SCAN_IMAGE_PERSIST_FAILED') {
+          if (!ScannerFailureFeedback._beforeCapture.contains(e.code)) {
             rethrow;
           }
           // Continue down fallback chain (full -> baseWithFilter -> base).
@@ -434,6 +547,9 @@ class ScannerService {
             stackTrace: st,
             details: wrapped.diagnostics,
           );
+          // Unknown errors may occur after capture. Never assume it is safe
+          // to reopen the scanner and discard the previous attempt.
+          throw wrapped;
         }
       }
 

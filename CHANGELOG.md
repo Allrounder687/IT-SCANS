@@ -7,6 +7,11 @@ made — not batched later.
 
 ## [Unreleased]
 
+### Improved
+- Scanner feedback now distinguishes opening, saving captured pages, and adding to the library. Recovery dialogs show actionable language first and reveal technical diagnostics only on request; cancellation is quiet and only pre-capture scanner failures offer automatic filter fallback.
+- Export keeps recovery notices visible, labels PDF and image actions accurately, prevents overlapping taps during save/share/send/backup, and distinguishes cancellation, uncertain sharing, success, and safe retry. The direct-send PDF flow is disabled for JPEGs rather than naming them as PDFs.
+- Compact home layouts with large text use a scrollable empty state; scan progress is accessible and respects reduced motion.
+
 ### Fixed
 - Preserve every returned JPEG page, in scan order, in a rebuilt PDF when the Android scanner supplies multiple images but no PDF. Apply the same rule after Activity recreation. Preserve single-image and normal PDF results, reject incomplete multipage recovery rather than publishing a partial document, and correct the page count of previously queued single-JPEG recoveries.
 
