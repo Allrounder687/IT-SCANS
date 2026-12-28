@@ -16,6 +16,11 @@ Template for a new entry:
 
 ---
 
+## 2026-12-28 — Loss-resistant JPEG-only scanner fallback
+**Decision:** For more than one JPEG result without a PDF, generate a single ordered multipage PDF using the existing Dart `pdf` package in the ordinary path and the Android `PdfDocument` framework in Activity-recreation recovery. Preserve one JPEG as one page. Stage output before publication and do not enqueue a partial document after image conversion failure. Keep the native queue format (`filePath`, `pageCount`, `timestamp`) unchanged.
+**Why:** The prior first-image-only fallback could report two or more pages while retaining just one. A single PDF integrates with the existing viewer, library, and export paths without changing the data model or adding a production dependency.
+**Reversible?** Yes; both persistence paths are isolated. A future implementation may replace the writer without changing the document model or recovery queue. Existing discarded pages cannot be reconstructed from metadata.
+
 ## 2026-11-27 — Native Android Scan Recovery, Save-First Pipeline, and Cached PDF Thumbnails
 **Decision:** (1) Switched `ScannerService` to `getScannedDocumentAsPdf(page: 100)` and always copy scanned PDFs to permanent storage immediately, deferring serialized 1024px `OcrService` analysis until after `ExportScreen` closes. (2) Added `MainActivity.kt` `onActivityResult` recovery for ML Kit request codes (`213312`/`216612`) so Activity/process recreation during scanning persists the PDF to `files/scans/` and recovers it on next boot. (3) Replaced live `flutter_pdfview` `PDFView` PlatformViews on Home screen cards with a serialized disk-cached `pdfx` JPEG thumbnail renderer in `AppPdfViewer`.
 **Why:** `flutter_doc_scanner` defaults to `page = 4` and drops `pendingResult` on Android Activity recreation; meanwhile simultaneous `PDFView` + `pdfx` + ML Kit TextRecognizer allocations triggered OOM restarts ("app refreshes") before `LibraryProvider.addDocument` ever ran.

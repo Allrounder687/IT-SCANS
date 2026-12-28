@@ -4,7 +4,7 @@
 > This is the single source of truth for "where are we right now" —
 > an agent should be able to read only this file and know what to do next.
 
-**Last updated:** 2026-11-27
+**Last updated:** 2026-12-28
 **Current phase:** 8 — Polish & Store Release
 
 ## Phase map
@@ -29,11 +29,14 @@
 ## What's in progress
 
 - Finalizing tests and preparing the app bundle for the Google Play Store submission.
+- The 1.0.13+13 Android alpha upload job completed on 2026-12-27; tester delivery and in-place device acceptance remain unverified.
+- Unreleased JPEG-only multipage recovery patch: Flutter 3.44.8 analyzer clean, all 39 Flutter tests passed (16 scanner tests). Independent PDF extraction/rendering confirmed FRONT/BACK page order, exact JPEG byte preservation and EXIF rotation. Native recovery helper, four instrumentation tests and changed ML Kit API bindings compiled against Android API 36/Kotlin 2.3.20; full Android build and device instrumentation still required. No change to the active Play track or app version.
 
 ## Known issues / open questions
 
 - App size has increased slightly due to the bundled ML Kit text recognition models.
 - Minimum Android SDK was bumped to API 24 (Android 7) and compileSdk to API 36 to support the latest ML models.
+- Before promoting the recovery patch: run `RecoveredScanStoreTest` on an authorized Android device, verify normal and JPEG-only FRONT/BACK save/reopen/export (including Activity recreation), and measure high-page-count memory/latency. The new fallback rejects incomplete output rather than publishing a misleading page count; already-missing JPEG pages cannot be reconstructed. The native file/queue handoff is not a general crash-atomic transaction.
 
 ## How to update this file
 

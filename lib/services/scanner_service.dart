@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart' show PdfPageFormat;
+import 'package:pdf/widgets.dart' as pw;
 import 'package:pdfx/pdfx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/scan_document.dart';
@@ -194,6 +197,18 @@ class NativeMlKitScannerAdapter implements DocumentScannerAdapter {
 
       final pdfUri = (result['pdfUri'] as String?) ?? '';
       final rawImages = result['imageUris'];
+      // Do not discard malformed entries silently when JPEGs are the only
+      // representation of the captured pages.
+      if (pdfUri.isEmpty &&
+          rawImages != null &&
+          (rawImages is! List ||
+              rawImages.any((entry) => entry is! String || entry.isEmpty))) {
+        throw ScannerFailureException(
+          code: 'SCAN_IMAGE_RESULT_INCOMPLETE',
+          message: 'The scanner returned an invalid captured page list.',
+          diagnostics: {'scannerMode': mode.key},
+        );
+      }
       final imageUris = rawImages is List
           ? rawImages.whereType<String>().where((s) => s.isNotEmpty).toList()
           : const <String>[];
@@ -314,7 +329,8 @@ class ScannerService {
   }
 
   /// Launches the native document scanner and persists the resulting PDF (or
-  /// fallback original page image) to permanent storage before returning.
+  /// fallback original page image or rebuilt multipage PDF) to permanent
+  /// storage before returning.
   ///
   /// OCR is intentionally NOT run synchronously here so a memory spike or
   /// lifecycle interruption can never prevent the scan from being saved.
@@ -352,23 +368,26 @@ class ScannerService {
           }
 
           final persisted = await _persistScanResult(result, mode);
+          final fellBackFromPdf = result.fellBackFromPdf ||
+              (result.pdfUri.isEmpty && result.imageUris.isNotEmpty);
           String? notice;
           if (mode != requestedMode) {
             notice =
                 'Filter mode fell back to ${mode.label} after an error. Your scan was saved safely.';
-          } else if (result.fellBackFromPdf) {
-            notice =
-                'PDF export failed inside the scanner, so the original page image was saved instead.';
+          } else if (fellBackFromPdf) {
+            notice = persisted.filePath.toLowerCase().endsWith('.pdf')
+                ? 'PDF export failed inside the scanner, but all ${persisted.pageCount} original pages were saved in a new PDF.'
+                : 'PDF export failed inside the scanner, so the original page image was saved instead.';
           }
 
-          if (mode != requestedMode || result.fellBackFromPdf) {
+          if (mode != requestedMode || fellBackFromPdf) {
             await recordDiagnosticLog(
               'scan_fallback_succeeded',
               mode: mode,
               details: {
                 'requestedMode': requestedMode.key,
                 'usedMode': mode.key,
-                'fellBackFromPdf': result.fellBackFromPdf,
+                'fellBackFromPdf': fellBackFromPdf,
                 'pageCount': persisted.pageCount,
               },
             );
@@ -378,7 +397,7 @@ class ScannerService {
             document: persisted,
             requestedMode: requestedMode,
             usedMode: mode,
-            fellBackFromPdf: result.fellBackFromPdf,
+            fellBackFromPdf: fellBackFromPdf,
             fallbackNotice: notice,
           );
         } on ScannerFailureException catch (e, st) {
@@ -390,6 +409,13 @@ class ScannerService {
             stackTrace: st,
             details: e.diagnostics,
           );
+          // The scanner already returned captured pages. A storage/recovery
+          // failure is not a scanner-mode error; reopening the scanner would
+          // discard that capture and could disguise the failed save.
+          if (e.code == 'SCAN_IMAGE_RESULT_INCOMPLETE' ||
+              e.code == 'SCAN_IMAGE_PERSIST_FAILED') {
+            rethrow;
+          }
           // Continue down fallback chain (full -> baseWithFilter -> base).
         } catch (e, st) {
           final wrapped = ScannerFailureException(
@@ -441,14 +467,7 @@ class ScannerService {
     }
 
     if (result.imageUris.isNotEmpty) {
-      final permanentPath = await _persistScannedFile(
-        result.imageUris.first,
-        defaultExtension: '.jpg',
-      );
-      return buildScanDocument(
-        filePath: permanentPath,
-        pageCount: result.pageCount > 0 ? result.pageCount : 1,
-      );
+      return _persistImageFallback(result, mode);
     }
 
     throw ScannerFailureException(
@@ -456,6 +475,156 @@ class ScannerService {
       message: 'Could not extract a valid file path from the scan result',
       diagnostics: {'scannerMode': mode.key},
     );
+  }
+
+  /// Persist one JPEG as before, or rebuild a PDF from every returned page in
+  /// scanner order. Never publish a partial PDF or claim more pages than exist.
+  Future<ScanDocument> _persistImageFallback(
+    RawScanResult result,
+    ScannerMode mode,
+  ) async {
+    final images = result.imageUris;
+    final diagnostics = <String, Object?>{
+      'scannerMode': mode.key,
+      'returnedImageCount': images.length,
+      'reportedPageCount': result.pageCount,
+    };
+    if (result.pageCount > images.length) {
+      throw ScannerFailureException(
+        code: 'SCAN_IMAGE_RESULT_INCOMPLETE',
+        message: 'The scanner did not return every captured page.',
+        diagnostics: diagnostics,
+      );
+    }
+
+    Directory? stagingDir;
+    try {
+      final saveDir = await _resolveSaveDirectory();
+      // Stage inside the destination directory so the completed file can be
+      // renamed on the same filesystem, including custom save locations.
+      final staging = await saveDir.createTemp('.scan-recovery-');
+      stagingDir = staging;
+      final extension = images.length == 1 ? '.jpg' : '.pdf';
+      final stagedOutput = File(p.join(staging.path, 'document$extension'));
+
+      if (images.length == 1) {
+        final source = await _resolveFallbackImage(images.single, staging, 0);
+        final bytes = await source.readAsBytes();
+        await _validateFallbackImage(bytes);
+        if (p.equals(p.dirname(source.path), saveDir.path)) {
+          return buildScanDocument(filePath: source.path, pageCount: 1);
+        }
+        await stagedOutput.writeAsBytes(bytes, flush: true);
+      } else {
+        final pdf = pw.Document();
+        for (var index = 0; index < images.length; index++) {
+          final source =
+              await _resolveFallbackImage(images[index], staging, index);
+          final bytes = await source.readAsBytes();
+          await _validateFallbackImage(bytes);
+          // No dpi override: preserve the original JPEG stream instead of
+          // downsampling or re-encoding it. Size the page to its aspect ratio.
+          final image = pw.MemoryImage(bytes);
+          final width = image.width;
+          final height = image.height;
+          if (width == null || height == null || width <= 0 || height <= 0) {
+            throw const FormatException('Invalid scan image dimensions');
+          }
+          final scale =
+              PdfPageFormat.a4.height / (width > height ? width : height);
+          final format = PdfPageFormat(
+            width * scale,
+            height * scale,
+            marginAll: 0,
+          );
+          pdf.addPage(
+            pw.Page(
+              pageFormat: format,
+              build: (_) => pw.Image(
+                image,
+                width: format.width,
+                height: format.height,
+                fit: pw.BoxFit.contain,
+              ),
+            ),
+          );
+        }
+        await stagedOutput.writeAsBytes(await pdf.save(), flush: true);
+      }
+
+      final destination = p.join(
+        saveDir.path,
+        'scan_${DateTime.now().microsecondsSinceEpoch}_'
+        '${p.basename(staging.path).substring('.scan-recovery-'.length)}'
+        '$extension',
+      );
+      final complete = await stagedOutput.rename(destination);
+      return buildScanDocument(
+        filePath: complete.path,
+        pageCount: images.length,
+      );
+    } catch (e) {
+      throw ScannerFailureException(
+        code: 'SCAN_IMAGE_PERSIST_FAILED',
+        message: 'Could not save every captured page.',
+        diagnostics: diagnostics,
+        cause: e,
+      );
+    } finally {
+      if (stagingDir != null) {
+        try {
+          await stagingDir.delete(recursive: true);
+        } catch (_) {
+          // Preserve the original save result if staging cleanup itself fails.
+          await recordDiagnosticLog('scan_image_staging_cleanup_failed');
+        }
+      }
+    }
+  }
+
+  Future<File> _resolveFallbackImage(
+    String rawUriOrPath,
+    Directory stagingDir,
+    int index,
+  ) async {
+    if (rawUriOrPath.startsWith('content://') && Platform.isAndroid) {
+      final staged = p.join(stagingDir.path, 'source_$index.jpg');
+      final copiedPath = await _platformChannel.invokeMethod<String>(
+        'copyUriToFile',
+        {'uri': rawUriOrPath, 'destPath': staged},
+      );
+      if (copiedPath == null || !p.equals(copiedPath, staged)) {
+        throw const FileSystemException('Failed to stage a captured page');
+      }
+      return File(staged);
+    }
+    final resolvedPath = rawUriOrPath.startsWith('file://')
+        ? Uri.parse(rawUriOrPath).toFilePath()
+        : rawUriOrPath;
+    return File(resolvedPath);
+  }
+
+  Future<void> _validateFallbackImage(Uint8List bytes) async {
+    if (bytes.length < 4 ||
+        bytes[0] != 0xff ||
+        bytes[1] != 0xd8 ||
+        bytes[bytes.length - 2] != 0xff ||
+        bytes.last != 0xd9) {
+      throw const FormatException('Invalid JPEG scan page');
+    }
+    // Decode one frame before including it. Reading only image metadata would
+    // allow many truncated/corrupt JPEGs to be embedded in a seemingly valid PDF.
+    final codec = await ui.instantiateImageCodec(
+      bytes,
+      targetWidth: 1,
+      targetHeight: 1,
+    );
+    try {
+      final frame = await codec.getNextFrame();
+      frame.image.dispose();
+    } finally {
+      codec.dispose();
+    }
   }
 
   /// Checks Android native recovery storage for any scan whose Activity was
@@ -482,8 +651,21 @@ class ScannerService {
         final permanentPath =
             await _persistScannedFile(path, defaultExtension: ext);
         final isPdf = permanentPath.toLowerCase().endsWith('.pdf');
-        final pageCount = (item['pageCount'] as int?) ??
-            (isPdf ? await _countPdfPages(permanentPath) : 1);
+        final reportedPageCount = item['pageCount'] as int?;
+        if (!isPdf && reportedPageCount != null && reportedPageCount > 1) {
+          // Old Android recovery versions only wrote one JPG even when their
+          // metadata claimed multiple pages. Do not misrepresent that file.
+          await recordDiagnosticLog(
+            'legacy_recovery_page_count_mismatch',
+            details: {
+              'reportedPageCount': reportedPageCount,
+              'actualPageCount': 1,
+            },
+          );
+        }
+        final pageCount = isPdf
+            ? reportedPageCount ?? await _countPdfPages(permanentPath)
+            : 1;
         final timestamp = item['timestamp'] as int?;
         final createdAt = timestamp != null
             ? DateTime.fromMillisecondsSinceEpoch(timestamp)

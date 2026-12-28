@@ -7,6 +7,9 @@ made — not batched later.
 
 ## [Unreleased]
 
+### Fixed
+- Preserve every returned JPEG page, in scan order, in a rebuilt PDF when the Android scanner supplies multiple images but no PDF. Apply the same rule after Activity recreation. Preserve single-image and normal PDF results, reject incomplete multipage recovery rather than publishing a partial document, and correct the page count of previously queued single-JPEG recoveries.
+
 ## [1.0.13] - 2026-12-27
 
 ### Fixed

@@ -30,8 +30,6 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -423,7 +421,7 @@ class MainActivity : FlutterFragmentActivity() {
 
         // If Android killed or recreated the Activity while ML Kit was open,
         // FlutterDocScannerPlugin lost its pendingResult and will drop the result.
-        // Recover the PDF (or fallback page image) directly into app storage so the scan is never lost.
+        // Recover the PDF (or every fallback page image) into app storage before queueing it.
         if (isMlKitScanCode && (wasRecreated || !activeScanHandledByDart) && scanPendingFromPreviousProcess) {
             clearScanInProgressFlag()
             if (resultCode == Activity.RESULT_OK && data != null) {
@@ -467,10 +465,14 @@ class MainActivity : FlutterFragmentActivity() {
                     }
 
                     // Fallback: if PDF generation failed or was omitted, preserve returned page image(s).
-                    val pages = scanResult.pages
-                    val firstImageUri = pages?.firstOrNull()?.imageUri?.toString()
-                    if (!firstImageUri.isNullOrEmpty()) {
-                        val allImageUris = pages.mapNotNull { it.imageUri?.toString() }.filter { it.isNotEmpty() }
+                    val pages = scanResult.pages.orEmpty()
+                    if (pages.isNotEmpty()) {
+                        val allImageUris = pages.map { page ->
+                            val pageUri: Uri? = page.imageUri
+                            requireNotNull(pageUri?.toString()?.takeIf { it.isNotBlank() }) {
+                                "Scanner returned an empty page URI"
+                            }
+                        }
                         Log.w(TAG, "PDF result missing; falling back to ${allImageUris.size} page image(s) mode=$modeKey")
                         finishPendingScanWithSuccess(
                             mapOf(
@@ -526,38 +528,37 @@ class MainActivity : FlutterFragmentActivity() {
                 Log.w(TAG, "recoverMlKitResult: null GmsDocumentScanningResult mode=$modeKey")
                 return
             }
-            val scansDir = File(filesDir, "scans")
-            if (!scansDir.exists()) {
-                scansDir.mkdirs()
-            }
-            val timestamp = System.currentTimeMillis()
-            val pdf = scanResult.pdf
-            val destFile: File
-            val pageCount: Int
-            if (pdf != null) {
-                destFile = File(scansDir, "scan_$timestamp.pdf")
-                copyUriToPath(pdf.uri, destFile)
-                pageCount = pdf.pageCount.coerceAtLeast(1)
+            val pdf = scanResult.pdf?.takeIf { it.uri.toString().isNotEmpty() }
+            val imageUris = if (pdf == null) {
+                scanResult.pages.orEmpty().map { page ->
+                    val pageUri: Uri? = page.imageUri
+                    requireNotNull(pageUri?.takeIf { it.toString().isNotBlank() }) {
+                        "Recovered scan contains an empty page URI"
+                    }
+                }
             } else {
-                val firstPage = scanResult.pages?.firstOrNull() ?: return
-                destFile = File(scansDir, "scan_$timestamp.jpg")
-                copyUriToPath(firstPage.imageUri, destFile)
-                pageCount = (scanResult.pages?.size ?: 1).coerceAtLeast(1)
+                emptyList()
             }
-
-            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val existingRaw = prefs.getString(KEY_RECOVERED_SCANS, "[]") ?: "[]"
-            val array = JSONArray(existingRaw)
-            val item = JSONObject().apply {
-                put("filePath", destFile.absolutePath)
-                put("pageCount", pageCount)
-                put("timestamp", timestamp)
-            }
-            array.put(item)
-            prefs.edit().putString(KEY_RECOVERED_SCANS, array.toString()).apply()
-            Log.i(TAG, "Recovered scan after Activity recreation path=${destFile.absolutePath} pages=$pageCount")
+            val saved = RecoveredScanStore(
+                scansDir = File(filesDir, "scans"),
+                prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                queueKey = KEY_RECOVERED_SCANS,
+                openUri = { uri ->
+                    if (uri.scheme == "file" && uri.path != null) {
+                        FileInputStream(File(uri.path!!))
+                    } else {
+                        contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Unable to open recovered scan URI")
+                    }
+                },
+            ).persist(pdf?.uri, pdf?.pageCount ?: 0, imageUris)
+            Log.i(TAG, "Recovered scan after Activity recreation path=${saved.file.absolutePath} pages=${saved.pageCount}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to recover ML Kit scan result mode=$modeKey", e)
+        } catch (e: OutOfMemoryError) {
+            // A very large scan may exceed native PDF/bitmap memory. Do not publish a
+            // partial document as a successful recovery; the store cleans temporary files.
+            Log.e(TAG, "Insufficient memory to recover all scan pages mode=$modeKey", e)
         }
     }
 
