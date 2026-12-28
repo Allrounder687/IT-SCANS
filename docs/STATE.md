@@ -30,13 +30,13 @@
 
 - Finalizing tests and preparing the app bundle for the Google Play Store submission.
 - The 1.0.13+13 Android alpha upload job completed on 2026-12-27; tester delivery and in-place device acceptance remain unverified.
-- Unreleased JPEG-only multipage recovery patch: Flutter 3.44.8 analyzer clean, all 39 Flutter tests passed (16 scanner tests). Independent PDF extraction/rendering confirmed FRONT/BACK page order, exact JPEG byte preservation and EXIF rotation. Native recovery helper, four instrumentation tests and changed ML Kit API bindings compiled against Android API 36/Kotlin 2.3.20; full Android build and device instrumentation still required. No change to the active Play track or app version.
+- Unreleased JPEG-only multipage recovery patch: Flutter 3.44.8 analyzer clean, all 39 Flutter tests passed (16 scanner tests). Independent PDF extraction/rendering confirmed FRONT/BACK page order, exact JPEG byte preservation and EXIF rotation. Native recovery helper, four instrumentation tests and changed ML Kit API bindings compiled against Android API 36/Kotlin 2.3.20. A separately installed QA harness, using byte-identical helper and test sources from commit `72d2007`, passed all four Android instrumentation tests on a physical Galaxy S21 (`OK (4 tests)`, 0.436 s). This verifies native storage and PDF rendering, not the full app's scanner callback or recovery UI. Full Android app build and integrated device acceptance remain required. No change to the active Play track or app version.
 
 ## Known issues / open questions
 
 - App size has increased slightly due to the bundled ML Kit text recognition models.
 - Minimum Android SDK was bumped to API 24 (Android 7) and compileSdk to API 36 to support the latest ML models.
-- Before promoting the recovery patch: run `RecoveredScanStoreTest` on an authorized Android device, verify normal and JPEG-only FRONT/BACK save/reopen/export (including Activity recreation), and measure high-page-count memory/latency. The new fallback rejects incomplete output rather than publishing a misleading page count; already-missing JPEG pages cannot be reconstructed. The native file/queue handoff is not a general crash-atomic transaction.
+- Before promoting the recovery patch: native `RecoveredScanStoreTest` has passed in an isolated Android harness. Verify normal and JPEG-only FRONT/BACK through the full application's save/reopen/export flow (including Activity recreation and no duplicate on reopen), and measure high-page-count memory/latency. The new fallback rejects incomplete output rather than publishing a misleading page count; already-missing JPEG pages cannot be reconstructed. The native file/queue handoff is not a general crash-atomic transaction.
 
 ## How to update this file
 
