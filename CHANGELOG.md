@@ -7,6 +7,8 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-12-28
+
 ### Improved
 - Scanner feedback now distinguishes opening, saving captured pages, and adding to the library. Recovery dialogs show actionable language first and reveal technical diagnostics only on request; cancellation is quiet and only pre-capture scanner failures offer automatic filter fallback.
 - Export keeps recovery notices visible, labels PDF and image actions accurately, prevents overlapping taps during save/share/send/backup, and distinguishes cancellation, uncertain sharing, success, and safe retry. The direct-send PDF flow is disabled for JPEGs rather than naming them as PDFs.

@@ -1,0 +1,3 @@
+• Preserve all returned scan pages in the correct order when only images are available.
+• Clearer scanner progress and recovery messages, with diagnostics available on request.
+• More reliable export feedback, improved accessibility and protection against repeated save/share taps.
