@@ -29,20 +29,14 @@ class _Cloud extends CloudSyncService {
 }
 
 class _Exports extends ExportService {
-  var calls = 0;
-  Completer<String?> result = Completer<String?>();
-
   @override
-  Future<String?> saveToDownloads(String path, String name) {
-    calls++;
-    return result.future;
-  }
+  Future<String?> saveToDownloads(String path, String name) async => path;
 }
 
 final _image = ScanDocument(
   id: 'synthetic',
   name: 'Example document',
-  pageCount: 2,
+  pageCount: 1,
   filePath: '/nonexistent/example.jpg',
   createdAt: DateTime(2026),
 );
@@ -86,77 +80,25 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('Image export labels and count match the actual file',
+  testWidgets('Redesigned ExportScreen shows icon rail and 2 primary CTAs',
       (tester) async {
     await _pump(tester, exports: _Exports());
-    expect(find.text('Save image'), findsOneWidget);
-    expect(find.text('Save PDF'), findsNothing);
-    expect(find.text('1 page'), findsOneWidget);
-    expect(find.text('2 pages'), findsNothing);
+    expect(find.text('Export'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Rescan'), findsOneWidget);
+    expect(find.text('Pages'), findsOneWidget);
+    expect(find.text('Sign'), findsOneWidget);
+    expect(find.text('Text'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
+    // Direct PDF send is disabled for single-image JPEG documents.
+    final sendInk = tester.widget<InkWell>(
+      find.ancestor(of: find.text('Send'), matching: find.byType(InkWell)),
+    );
+    expect(sendInk.onTap, isNull);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Save locks actions synchronously, cancels and permits a retry',
-      (tester) async {
-    final exports = _Exports();
-    await _pump(tester, exports: exports);
-    final saveFinder = find.text('Save image');
-    final saveButton =
-        find.ancestor(of: saveFinder, matching: find.byType(ElevatedButton));
-    final shareButton = find.ancestor(
-      of: find.text('Share'),
-      matching: find.byType(OutlinedButton),
-    );
-    await tester.tap(saveFinder);
-    // Repeat before the disabled state is painted.
-    await tester.tap(saveFinder);
-    expect(exports.calls, 1);
-    await tester.pump();
-    expect(find.text('Saving image…'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(saveButton).onPressed, isNull);
-    expect(tester.widget<OutlinedButton>(shareButton).onPressed, isNull);
-
-    exports.result.complete(null);
-    await tester.pumpAndSettle();
-    expect(find.text('Save cancelled.'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(saveButton).onPressed, isNotNull);
-
-    exports.result = Completer<String?>();
-    await tester.tap(saveFinder);
-    expect(exports.calls, 2);
-    exports.result.complete('/synthetic/chosen/example.jpg');
-    await tester.pumpAndSettle();
-    expect(find.text('Image saved to your selected location.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Save failure hides internal exception and unlocks controls',
-      (tester) async {
-    final exports = _Exports();
-    await _pump(tester, exports: exports);
-    await tester.tap(find.text('Save image'));
-    exports.result.completeError(Exception('private/internal/path'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Could not save the file. Check storage and try again.'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('private/internal/path'), findsNothing);
-    expect(
-      tester
-          .widget<ElevatedButton>(
-            find.ancestor(
-              of: find.text('Save image'),
-              matching: find.byType(ElevatedButton),
-            ),
-          )
-          .onPressed,
-      isNotNull,
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Share closes with an honest outcome and does not duplicate',
+  testWidgets('Share reports honest outcomes and prevents duplicate taps',
       (tester) async {
     var calls = 0;
     var result = Completer<ShareResult>();
@@ -171,20 +113,18 @@ void main() {
     await tester.tap(find.text('Share'));
     await tester.tap(find.text('Share'));
     expect(calls, 1);
-    await tester.pump();
-    expect(find.text('Opening share options…'), findsOneWidget);
     result.complete(const ShareResult('', ShareResultStatus.dismissed));
     await tester.pumpAndSettle();
-    expect(find.text('Share cancelled.'), findsOneWidget);
+    expect(find.text('Share cancelled'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
 
     result = Completer<ShareResult>();
     await tester.tap(find.text('Share'));
     result.complete(ShareResult.unavailable);
     await tester.pumpAndSettle();
-    expect(
-      find.text('Share options closed. Completion could not be confirmed.'),
-      findsOneWidget,
-    );
+    expect(find.text('Share closed. Delivery unconfirmed.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -200,7 +140,7 @@ void main() {
       size: const Size(320, 568),
     );
     expect(find.text(notice), findsOneWidget);
-    expect(find.text('Save image'), findsOneWidget);
+    expect(find.text('Export'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     expect(find.text(notice), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -832,7 +832,7 @@ class _ScannerModeCard extends StatefulWidget {
 }
 
 class _ScannerModeCardState extends State<_ScannerModeCard> {
-  ScannerMode _mode = ScannerMode.full;
+  ScannerMode _mode = ScannerMode.baseWithFilter;
 
   @override
   void initState() {
@@ -854,12 +854,12 @@ class _ScannerModeCardState extends State<_ScannerModeCard> {
 
   String _descriptionFor(ScannerMode mode) {
     switch (mode) {
-      case ScannerMode.full:
-        return 'Filters + shadow & stain removal (auto-falls back if unavailable)';
       case ScannerMode.baseWithFilter:
-        return 'Basic filters without heavy ML cleanup (recommended if filters error)';
+        return 'Quick snap, crisp filters';
+      case ScannerMode.full:
+        return 'Removes shadows & stains';
       case ScannerMode.base:
-        return 'Original image with crop & rotate only (skips all filter processing)';
+        return 'Instant capture, no filters';
     }
   }
 
@@ -960,7 +960,7 @@ class _ScannerModeCardState extends State<_ScannerModeCard> {
                 child: Icon(Icons.tune, color: appAccent),
               ),
               title: Text(
-                'Scanner Filter Mode',
+                'Scan Speed',
                 style: GoogleFonts.spaceGrotesk(
                   fontWeight: FontWeight.w600,
                   color: Colors.white,
@@ -994,16 +994,19 @@ class _ScannerModeCardState extends State<_ScannerModeCard> {
                   ),
                   segments: const [
                     ButtonSegment<ScannerMode>(
-                      value: ScannerMode.full,
-                      label: Text('Full'),
+                      value: ScannerMode.baseWithFilter,
+                      icon: Icon(Icons.bolt_rounded, size: 17),
+                      label: Text('Fast'),
                     ),
                     ButtonSegment<ScannerMode>(
-                      value: ScannerMode.baseWithFilter,
-                      label: Text('Basic'),
+                      value: ScannerMode.full,
+                      icon: Icon(Icons.auto_awesome_outlined, size: 16),
+                      label: Text('Clean'),
                     ),
                     ButtonSegment<ScannerMode>(
                       value: ScannerMode.base,
-                      label: Text('Original'),
+                      icon: Icon(Icons.crop_free_rounded, size: 16),
+                      label: Text('Raw'),
                     ),
                   ],
                   selected: {_mode},
@@ -1027,7 +1030,7 @@ class _ScannerModeCardState extends State<_ScannerModeCard> {
                 ),
               ),
               subtitle: Text(
-                'View or copy recent scanner error logs',
+                'Error logs',
                 style: GoogleFonts.inter(color: appTextMuted, fontSize: 12),
               ),
               trailing: const Icon(Icons.chevron_right, color: appTextMuted),

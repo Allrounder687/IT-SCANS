@@ -43,6 +43,8 @@ class MainActivity : FlutterFragmentActivity() {
         private const val KEY_SCAN_IN_PROGRESS = "scan_in_progress"
         private const val KEY_ACTIVE_SCAN_MODE = "active_scan_mode"
         private const val KEY_RECOVERED_SCANS = "recovered_scans"
+        private const val KEY_VERIFIED_MODES = "verified_scanner_modes"
+        private const val KEY_VERIFIED_GMS_VERSION = "verified_gms_version"
 
         // Request codes used by flutter_doc_scanner for ML Kit Document Scanner
         private const val REQUEST_CODE_SCAN = 213312
@@ -58,8 +60,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var wasRecreated = false
     private var activeScanHandledByDart = false
     private var pendingScanResult: MethodChannel.Result? = null
-    private var pendingScanMode: String = "full"
+    private var pendingScanMode: String = "baseWithFilter"
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val scannerClientCache = mutableMapOf<String, GmsDocumentScanner>()
+    private var verifiedModesCache: MutableSet<String>? = null
     private var activeModuleInstallClient: com.google.android.gms.common.moduleinstall.ModuleInstallClient? = null
     private var activeInstallListener: InstallStatusListener? = null
 
@@ -105,9 +109,15 @@ class MainActivity : FlutterFragmentActivity() {
                 "getScannerDiagnostics" -> {
                     result.success(collectDiagnostics(call.argument<String>("scannerMode") ?: pendingScanMode))
                 }
+                "prewarmScanner" -> {
+                    val modeKey = call.argument<String>("scannerMode") ?: "baseWithFilter"
+                    val maxPages = (call.argument<Int>("maxPages") ?: 100).coerceAtLeast(1)
+                    prewarmScannerClient(modeKey, maxPages)
+                    result.success(null)
+                }
                 "startDocumentScan" -> {
                     val maxPages = (call.argument<Int>("maxPages") ?: 100).coerceAtLeast(1)
-                    val modeKey = call.argument<String>("scannerMode") ?: "full"
+                    val modeKey = call.argument<String>("scannerMode") ?: "baseWithFilter"
                     startNativeDocumentScan(result, maxPages, modeKey)
                 }
                 "consumeRecoveredScans" -> {
@@ -152,15 +162,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun startNativeDocumentScan(result: MethodChannel.Result, maxPages: Int, modeKey: String) {
-        if (pendingScanResult != null) {
-            result.error(
-                "SCAN_IN_PROGRESS",
-                "Another scan is already running.",
-                collectDiagnostics(modeKey),
-            )
-            return
-        }
+    private fun getOrCreateScannerClient(modeKey: String, maxPages: Int): GmsDocumentScanner {
+        val cacheKey = "$modeKey|$maxPages"
+        scannerClientCache[cacheKey]?.let { return it }
 
         val scannerMode = when (modeKey) {
             "base" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
@@ -178,8 +182,85 @@ class MainActivity : FlutterFragmentActivity() {
             )
             .build()
 
+        return GmsDocumentScanning.getClient(options).also {
+            scannerClientCache[cacheKey] = it
+        }
+    }
+
+    private fun getVerifiedModes(): MutableSet<String> {
+        verifiedModesCache?.let { return it }
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val currentGms = try {
+            GoogleApiAvailabilityLight.getInstance().getApkVersion(applicationContext)
+        } catch (_: Exception) {
+            -1
+        }
+        val savedGms = prefs.getInt(KEY_VERIFIED_GMS_VERSION, -2)
+        val set = if (savedGms == currentGms && currentGms > 0) {
+            (prefs.getStringSet(KEY_VERIFIED_MODES, emptySet()) ?: emptySet()).toMutableSet()
+        } else {
+            mutableSetOf()
+        }
+        verifiedModesCache = set
+        return set
+    }
+
+    private fun markModeVerified(modeKey: String) {
+        val set = getVerifiedModes()
+        if (!set.add(modeKey)) return
+        val currentGms = try {
+            GoogleApiAvailabilityLight.getInstance().getApkVersion(applicationContext)
+        } catch (_: Exception) {
+            -1
+        }
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_VERIFIED_GMS_VERSION, currentGms)
+            .putStringSet(KEY_VERIFIED_MODES, HashSet(set))
+            .apply()
+    }
+
+    private fun unmarkModeVerified(modeKey: String) {
+        val set = getVerifiedModes()
+        if (!set.remove(modeKey)) return
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(KEY_VERIFIED_MODES, HashSet(set))
+            .apply()
+    }
+
+    private fun prewarmScannerClient(modeKey: String, maxPages: Int) {
         val scanner = try {
-            GmsDocumentScanning.getClient(options)
+            getOrCreateScannerClient(modeKey, maxPages)
+        } catch (_: Exception) {
+            return
+        }
+        if (getVerifiedModes().contains(modeKey)) return
+        try {
+            ModuleInstall.getClient(this).areModulesAvailable(scanner)
+                .addOnSuccessListener { response ->
+                    if (response.areModulesAvailable()) {
+                        markModeVerified(modeKey)
+                        Log.i(TAG, "Prewarmed ML Kit scanner mode=$modeKey")
+                    }
+                }
+        } catch (_: Exception) {
+            // Best-effort prewarm only.
+        }
+    }
+
+    private fun startNativeDocumentScan(result: MethodChannel.Result, maxPages: Int, modeKey: String) {
+        if (pendingScanResult != null) {
+            result.error(
+                "SCAN_IN_PROGRESS",
+                "Another scan is already running.",
+                collectDiagnostics(modeKey),
+            )
+            return
+        }
+
+        val scanner = try {
+            getOrCreateScannerClient(modeKey, maxPages)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to create GmsDocumentScanner client mode=$modeKey diag=${collectDiagnostics(modeKey)}", e)
             result.error(
@@ -199,7 +280,15 @@ class MainActivity : FlutterFragmentActivity() {
             .putString(KEY_ACTIVE_SCAN_MODE, modeKey)
             .apply()
 
-        Log.i(TAG, "Starting ML Kit scan mode=$modeKey maxPages=$maxPages diag=${collectDiagnostics(modeKey)}")
+        // Fast path: skip ModuleInstall IPC check and heavyweight diagnostics when
+        // this mode was already verified for the installed GMS version.
+        if (getVerifiedModes().contains(modeKey)) {
+            Log.i(TAG, "Fast-launching cached ML Kit scan mode=$modeKey maxPages=$maxPages")
+            launchScannerIntent(scanner, modeKey)
+            return
+        }
+
+        Log.i(TAG, "Starting ML Kit scan (first check) mode=$modeKey maxPages=$maxPages")
         ensureModuleReadyThenLaunch(scanner, modeKey)
     }
 
@@ -221,6 +310,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (!settled.compareAndSet(false, true)) return@addOnSuccessListener
 
                     if (response.areModulesAvailable()) {
+                        markModeVerified(modeKey)
                         Log.i(TAG, "ML Kit modules available for mode=$modeKey")
                         launchScannerIntent(scanner, modeKey)
                     } else {
@@ -358,6 +448,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
             .addOnFailureListener { e ->
+                unmarkModeVerified(modeKey)
                 Log.e(TAG, "getStartScanIntent failed mode=$modeKey diag=${collectDiagnostics(modeKey)}", e)
                 finishPendingScanWithError(
                     "SCAN_START_FAILED",
@@ -421,7 +512,7 @@ class MainActivity : FlutterFragmentActivity() {
 
         // If Android killed or recreated the Activity while ML Kit was open,
         // FlutterDocScannerPlugin lost its pendingResult and will drop the result.
-        // Recover the PDF (or every fallback page image) into app storage before queueing it.
+        // Recover the PDF (or fallback page image) directly into app storage so the scan is never lost.
         if (isMlKitScanCode && (wasRecreated || !activeScanHandledByDart) && scanPendingFromPreviousProcess) {
             clearScanInProgressFlag()
             if (resultCode == Activity.RESULT_OK && data != null) {

@@ -1,0 +1,9 @@
+IT SCANS v1.1.0 — Major Update:
+• Faster scanning: prewarmed Fast mode (Clean/Raw in Settings)
+• Edit Pages: rescan page in place, reorder, rotate, delete w/ Undo & add scans/photos
+• Export & compress: Max/Crisp/Lite/Tiny PDF sizes + JPG export
+• Lock PDF: 128-bit password encryption
+• Sign PDFs: draw, save, resize & date-stamp signatures
+• Merge scans into one PDF
+• OCR text: view, copy & re-run multi-page text
+• Cleaner UI, new icon, offline fonts & Drive Edited badges

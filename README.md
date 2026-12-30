@@ -52,13 +52,12 @@ license acceptance issues.
 
 ## Getting started
 
-**First time only** — this repo is Dart source + config; the platform
-folders aren't generated yet:
+The platform folders and launch artwork are checked in. After changing
+the source artwork in `assets/icon/`, regenerate the launcher icons and
+splash screens from the project root with Bash.
 
 ```bash
-flutter create --org com.syeds --project-name itscans .
-flutter pub get
-./scripts/generate-icons.sh   # materializes assets/icon/ into android/app/src/main/res/
+bash scripts/generate-icons.sh
 ```
 
 Then, day to day:

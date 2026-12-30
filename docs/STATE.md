@@ -4,8 +4,8 @@
 > This is the single source of truth for "where are we right now" —
 > an agent should be able to read only this file and know what to do next.
 
-**Last updated:** 2026-12-28
-**Current phase:** 8 — Polish & Store Release
+**Last updated:** 2026-12-30
+**Current phase:** 8 — Polish & Store Release (`v1.1.0+15`)
 
 ## Phase map
 
@@ -21,23 +21,21 @@
 
 ## What's done
 
+- Approved folded-paper S launcher and native splash integrated. [Phase 8 identity handoff](PHASE_8_IDENTITY_HANDOFF.md) includes Android emulator captures and verification limits.
 - Massive UI/UX overhaul successfully completed. The app now features a "Zero Cognitive Load" aesthetic.
-- Google Drive Backup & Restore fully implemented and battle-tested for deduplication.
-- On-device Machine Learning (Google ML Kit) integrated for offline OCR contextual auto-naming.
+- Google Drive Backup & Restore fully implemented and battle-tested for deduplication, now including in-place `files.update` re-syncs, **Edited** badges, and a one-tap **Re-sync (N)** action for modified scans.
+- On-device Machine Learning (Google ML Kit) integrated for offline OCR contextual auto-naming, plus multi-page **View / Copy / Re-run OCR** (`OcrTextSheet`).
+- Full post-scan editing suite shipped: **Rescan Page in Place**, **Edit Pages** (drag-and-drop reorder, rotate L/R, delete w/ Undo, append scan/photo), **Merge Scans**, **Sign PDF / Stamp Saved Signature**, **PDF Compression Presets & JPG Export**, **Password-Protected PDF Export (ISO 32000-1 RC4-128)**, and **Offline Bundled Fonts** (`Inter`, `Space Grotesk`, `JetBrains Mono`).
 - Monetization fully implemented with a 3-Tier Freemium pivot (Ad-Supported, Consumables, and Subscriptions) + Custom Promo Codes.
 
 ## What's in progress
 
 - Finalizing tests and preparing the app bundle for the Google Play Store submission.
-- 1.0.14+14 candidate scan and export UX follow-up: actual progress states, clearer recoverable failures and preserved inline recovery notices, safe export busy/result states, and compact large-text empty layout. Flutter 3.44.8 analyzer clean, all 52 Flutter tests pass (21 scanner service, 5 export feedback, 10 general widget tests, plus other tests). Full device acceptance remains pending; prepared for the existing closed-testing alpha track, upload and tester delivery not yet verified.
-- The 1.0.13+13 Android alpha upload job completed on 2026-12-27; tester delivery and in-place device acceptance remain unverified.
-- 1.0.14+14 JPEG-only multipage recovery patch: Flutter 3.44.8 analyzer clean, all 39 Flutter tests passed (16 scanner tests). Independent PDF extraction/rendering confirmed FRONT/BACK page order, exact JPEG byte preservation and EXIF rotation. Native recovery helper, four instrumentation tests and changed ML Kit API bindings compiled against Android API 36/Kotlin 2.3.20. A separately installed QA harness, using byte-identical helper and test sources from commit `72d2007`, passed all four Android instrumentation tests on a physical Galaxy S21 (`OK (4 tests)`, 0.436 s). This verifies native storage and PDF rendering, not the full app's scanner callback or recovery UI. Full Android app build and integrated device acceptance remain required. Prior native helper evidence is from the earlier isolated build. The reported intermittent generic error has not been reproduced; record exact app version, device/Android, scanner stage, and privacy-safe diagnostics if it recurs.
 
 ## Known issues / open questions
 
 - App size has increased slightly due to the bundled ML Kit text recognition models.
 - Minimum Android SDK was bumped to API 24 (Android 7) and compileSdk to API 36 to support the latest ML models.
-- Before promoting the recovery patch: native `RecoveredScanStoreTest` has passed in an isolated Android harness. Verify normal and JPEG-only FRONT/BACK through the full application's save/reopen/export flow (including Activity recreation and no duplicate on reopen), and measure high-page-count memory/latency. The new fallback rejects incomplete output rather than publishing a misleading page count; already-missing JPEG pages cannot be reconstructed. The native file/queue handoff is not a general crash-atomic transaction.
 
 ## How to update this file
 

@@ -54,6 +54,13 @@ The thing a screenshot or a 3-second first-open needs to sell is the launch
 moment and the home screen's *depth*, not more chrome. Two additions:
 
 **1. Native splash → beam wipe → home.**
+The Astra Afterimage mark is a folded ivory S turning amber at the scan
+beam. Use the opaque graphite tile for conventional icons, the padded
+foreground with no extra inset for Android adaptive icons, and the transparent
+S with the IT SCANS wordmark on graphite for launch. Masters live in
+`assets/icon/`. Keep the Android themed silhouette separate so its scan
+line remains visible in one color.
+
 Use `flutter_native_splash` for the OS-level splash (background color +
 static icon, since native splash can't run custom animation), then
 immediately transition into an in-Flutter beam-wipe: the amber line sweeps
@@ -88,7 +95,6 @@ signature, not a tic.
 - **Home:** single fixed-position "Scan document" button, amber, always
   visible above the fold. Fanned stack of past scans below it (see
   "Instant eye-catcher" above), muted, secondary until tapped.
-- **Scan feedback:** use actual opening, saving and library-insert stages (not invented percentages). Keep the busy scan control visible; disable repeat taps; respect large text and reduced motion. Recovery dialogs prioritize a plain-language result and one appropriate next action; keep technical details collapsed and copyable on request.
 - **Review:** segmented filter control (color/gray/B&W) is the only decision
   before save — no other options surfaced here.
 - **Export:** exactly two actions (Share, Save PDF). Do not add more without
@@ -96,7 +102,6 @@ signature, not a tic.
   is load-bearing for the "zero cognitive load" goal.
 - **Paywall:** one price, one CTA, one dismiss ("Not now"). No tier
   comparison tables.
-- **Export feedback:** retain a short recovery notice inline; keep existing supported actions, disable competing actions while any export is running, and distinguish image/PDF labels and cancellation/uncertain versus confirmed results. Do not treat a system share-sheet handoff as confirmed delivery.
 - **PDF viewer:** entered via shared-element transition from the thumbnail
   (see above). Keep its own chrome minimal — page indicator + the same two
   actions as Export (Share, Save), nothing else competing for attention.

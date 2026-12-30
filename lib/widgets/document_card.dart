@@ -295,10 +295,47 @@ class _DocumentCardState extends State<DocumentCard> {
                         ),
                         if (document.isSynced) ...[
                           const SizedBox(width: 6),
-                          const Icon(
-                            Icons.cloud_done_rounded,
-                            color: appAccent,
-                            size: 15,
+                          const Tooltip(
+                            message: 'Backed up to Drive',
+                            child: Icon(
+                              Icons.cloud_done_rounded,
+                              color: appAccent,
+                              size: 15,
+                            ),
+                          ),
+                        ] else if (document.needsResync) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: appAccent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: appAccent.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.cloud_upload_rounded,
+                                  color: appAccent,
+                                  size: 11,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Edited',
+                                  style: monoMetaStyle(
+                                    fontSize: 9.5,
+                                    color: appAccent,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ],

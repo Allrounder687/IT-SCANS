@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../core/file_size_cache.dart';
 import '../models/category_model.dart';
 import '../models/scan_document.dart';
 import '../services/storage_service.dart';
@@ -318,6 +319,53 @@ class LibraryProvider extends ChangeNotifier {
       );
       notifyListeners();
     }
+  }
+
+  Future<void> replaceDocumentFile(
+    String id, {
+    required String newFilePath,
+    required int newPageCount,
+  }) async {
+    await ready;
+    final docIndex = _documents.indexWhere((d) => d.id == id);
+    if (docIndex == -1) return;
+
+    final oldDoc = _documents[docIndex];
+    final safePages = newPageCount < 1 ? 1 : newPageCount;
+    final updated = oldDoc.copyWith(
+      filePath: newFilePath,
+      pageCount: safePages,
+      isSynced: false,
+    );
+
+    await _storageService.saveScanDocument(updated);
+    FileSizeCache.invalidate(oldDoc.filePath);
+    FileSizeCache.invalidate(newFilePath);
+
+    _documents[docIndex] = updated;
+    notifyListeners();
+
+    if (oldDoc.filePath != newFilePath) {
+      try {
+        final oldFile = File(oldDoc.filePath);
+        if (await oldFile.exists()) {
+          await oldFile.delete();
+        }
+      } catch (e) {
+        debugPrint('Failed to remove replaced file: $e');
+      }
+    }
+  }
+
+  Future<void> updateExtractedText(String id, String extractedText) async {
+    await ready;
+    final docIndex = _documents.indexWhere((d) => d.id == id);
+    if (docIndex == -1) return;
+
+    final updated = _documents[docIndex].copyWith(extractedText: extractedText);
+    await _storageService.saveScanDocument(updated);
+    _documents[docIndex] = updated;
+    notifyListeners();
   }
 
   Future<void> updateSyncStatus(

@@ -7,10 +7,61 @@ made — not batched later.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+### Changed
+- **IT SCANS identity** — The folded-paper S and amber beam now appear on the launcher and splash screen. Android also has a matching themed icon. The existing home reveal and reduced-motion behavior are unchanged.
+- **Zero Cognitive Overload UI Polish:**
+  - Redesigned [export_screen.dart](lib/screens/export/export_screen.dart) so the document preview owns the canvas: minimal AppBar with document name + cloud-sync icon, a single quiet icon tool rail (`Rescan`, `Pages`, `Sign`, `Text`, `Send`), and only 2 primary buttons (`Share` | `Export`).
+  - Streamlined [export_options_sheet.dart](lib/screens/export/export_options_sheet.dart) into icon-paired format pills (`PDF`, `JPGs`, `p.X`), a compact 4-tile quality bar (`Max`, `Crisp`, `Lite`, `Tiny`) with live size/% saved pill, a concise `Lock PDF` toggle (removing technical jargon), and `Share` icon + `Save` CTA.
+  - Tightened copy across [ocr_text_sheet.dart](lib/screens/export/ocr_text_sheet.dart), [page_editor_screen.dart](lib/screens/export/page_editor_screen.dart) (`Scan` / `Photo`, shorter hint), [settings_screen.dart](lib/screens/settings/settings_screen.dart) (icon-paired **`Fast`** / **`Clean`** / **`Raw`** `Scan Speed` control), and [home_screen.dart](lib/screens/home/home_screen.dart) (compact cloud-upload count badge).
+- **Faster Effortless Scanning (Android Native Performance):**
+  - Cached `GmsDocumentScanner` clients and persisted verified ML Kit modes per GMS APK version in [MainActivity.kt](android/app/src/main/kotlin/com/syeds/itscans/MainActivity.kt) so warm launches skip the blocking `ModuleInstall.areModulesAvailable()` IPC check and skip heavyweight `collectDiagnostics()` calls on the happy path.
+  - Added background `prewarmScanner` / `ScannerService.prewarm()` in [scanner_service.dart](lib/services/scanner_service.dart) and [home_screen.dart](lib/screens/home/home_screen.dart) so the camera intent is ready before tapping Scan.
+  - Switched the default `ScannerMode` to `baseWithFilter` (**Fast** — crisp filters without slow shadow/stain ML cleanup); **Clean** (`full`) and **Raw** (`base`) remain 1 tap away in Settings.
+
+### Added
+- **Password-Protected PDF Export (ISO 32000-1 RC4-128):**
+  - Promoted `crypto: ^3.0.7` in [pubspec.yaml](pubspec.yaml) and implemented [pdf_encryption.dart](lib/services/pdf_encryption.dart) (`StandardPdfEncryption`, Standard Security Handler `V=2, R=3, Length=128`, RC4, Algorithms 1/2/3/5) attached cleanly to `pw.Document(version: PdfVersion.pdf_1_4)`.
+  - Added optional `password` support to `ExportService.exportPdfWithPreset` in [export_service.dart](lib/services/export_service.dart) and a **Password protect PDF** toggle + show/hide field in [export_options_sheet.dart](lib/screens/export/export_options_sheet.dart) (handles keyboard insets cleanly).
+- **Edited / Unsynced Badges & In-Place Google Drive Re-backup:**
+  - Added `ScanDocument.needsResync` in [scan_document.dart](lib/models/scan_document.dart) to distinguish edited cloud-backed docs from fresh local scans and synced docs.
+  - Updated `CloudSyncService.uploadDocument` in [cloud_sync_service.dart](lib/services/cloud_sync_service.dart) to update existing Drive files via `driveApi.files.update` (preventing duplicates, falling back to `create` on `404`).
+  - Added crisp amber **Edited** badges in [document_card.dart](lib/widgets/document_card.dart) and [document_grid_card.dart](lib/widgets/document_grid_card.dart), a **Re-sync Edited Scan to Drive** / **Synced to Drive** state in [export_screen.dart](lib/screens/export/export_screen.dart), and a one-tap **Re-sync (N)** header chip in [home_screen.dart](lib/screens/home/home_screen.dart).
+  - Added unit tests in [pdf_encryption_and_sync_test.dart](test/services/pdf_encryption_and_sync_test.dart).
+- **Merge Multiple Scans (`Select` → `Merge`):**
+  - Added `PdfPageService.mergeDocuments` in [pdf_page_service.dart](lib/services/pdf_page_service.dart) to combine 2+ PDF or image scans in exact user-specified order into an atomic `.tmp`-written PDF.
+  - Upgraded the Home multi-select bar and added `_MergeDocumentsDialog` in [home_screen.dart](lib/screens/home/home_screen.dart) with custom naming, page-order up/down arrows, combined OCR text, optional **Delete originals after merge** toggle (off by default), and auto-open in `ExportScreen`.
+- **Sign PDF / Stamp Saved Signature (`SignPageScreen`):**
+  - Added [signature_service.dart](lib/services/signature_service.dart) to render smooth quadratic-Bezier signature strokes into a tightly cropped transparent PNG, save/reuse it locally, and stamp it onto any PDF page at exact normalized coordinates (`0..1`) with an optional date stamp (`Dec 30, 2026`).
+  - Added [sign_page_screen.dart](lib/screens/export/sign_page_screen.dart) with a fountain-pen drawing pad (Obsidian black, legal royal blue, crimson), Undo/Clear, multi-page switcher, drag-and-drop placement, corner resize handle + `-/+` sizing, date-stamp chip, and **Redraw** action; wired via a crisp **Sign** pill in the [export_screen.dart](lib/screens/export/export_screen.dart) AppBar.
+  - Added unit tests in [merge_and_signature_test.dart](test/services/merge_and_signature_test.dart).
+- **PDF Compression Presets & JPG Export (`ExportOptionsSheet`):**
+  - Promoted `image: ^4.8.0` to a direct dependency in [pubspec.yaml](pubspec.yaml) and expanded [export_service.dart](lib/services/export_service.dart) with `ExportQualityPreset` (`Original`, `Balanced`, `Compact`, `Small`), isolate-based JPEG re-encoding (`compute`), atomic `.tmp` PDF export, single-page or full-stack JPG export, and `saveMultipleToDownloads`.
+  - Added [export_options_sheet.dart](lib/screens/export/export_options_sheet.dart) with `PDF` / `JPG (All)` / `JPG (p.X)` format pills, live generated file size & `% smaller` reduction badge per preset, and **Share** / **Save to Downloads** actions.
+- **View, Copy & Multi-Page Re-run OCR (`OcrTextSheet`):**
+  - Added `OcrService.extractFullText` (multi-page PDF + single-image OCR with per-page progress callbacks and `countWords`) in [ocr_service.dart](lib/services/ocr_service.dart) and `LibraryProvider.updateExtractedText` in [library_provider.dart](lib/providers/library_provider.dart).
+  - Added [ocr_text_sheet.dart](lib/screens/export/ocr_text_sheet.dart) with `SelectableText`, word/character counter, **Copy All**, **Share Text**, empty-state prompt, and live **Re-run OCR** progress bar that saves extracted text back to SQLite for search.
+  - Reorganized [export_screen.dart](lib/screens/export/export_screen.dart) into three balanced 2-column action rows (`Share` / `Export`, `Rescan p.X` / `Edit Pages`, `Text / OCR` / `Direct Send`).
+  - Added unit tests in [export_and_ocr_test.dart](test/services/export_and_ocr_test.dart).
+- **Full Post-Scan Page Editing (`PageEditorScreen`):**
+  - Expanded [pdf_page_service.dart](lib/services/pdf_page_service.dart) with `EditablePage`, `quarterTurns` clockwise rotation support (`pw.Transform.rotateBox` with landscape/portrait page-format swap), lazy preview/full-res loading (`loadEditablePages` / `applyPageEdits`), and atomic `.tmp` PDF assembly.
+  - Added [page_editor_screen.dart](lib/screens/export/page_editor_screen.dart) with a 2/3-column drag-and-drop thumbnail grid, live page badges, rotate left/right, per-page rescan, delete with Undo snackbar, Move To position picker, Append Scan, Add Photo from gallery, Undo stack, unsaved-changes guard, and temp-file cleanup.
+  - Added an **Edit Pages** action alongside **Rescan p.X** in [export_screen.dart](lib/screens/export/export_screen.dart).
+  - Expanded unit tests in [pdf_page_service_test.dart](test/services/pdf_page_service_test.dart) covering reorder, rotate, delete, append across sources, lazy rendering cache, and empty-list guards.
+- **Offline Bundled Fonts (Zero Network Errors):**
+  - Bundled SHA-256-verified static TTFs for `Inter`, `Space Grotesk`, and `JetBrains Mono` (`400`, `500`, `600`, `700`) under `assets/fonts/` in [pubspec.yaml](pubspec.yaml) and disabled runtime HTTP fetching (`GoogleFonts.config.allowRuntimeFetching = false`) in [main.dart](lib/main.dart).
+- **Rescan / Replace Single Page in Place:**
+  - Added [pdf_page_service.dart](lib/services/pdf_page_service.dart) to replace any 0-based page inside a saved multi-page PDF (or single-image scan) with a freshly scanned page while preserving exact page order and writing atomically via a `.tmp` file before replacing.
+  - Added `LibraryProvider.replaceDocumentFile` in [library_provider.dart](lib/providers/library_provider.dart) to persist the updated file path/page count, invalidate `FileSizeCache`, reset `isSynced` to `false`, and clean up the old file after the DB update succeeds.
+  - Added `initialPage` and `onPageChanged` support to [app_pdf_viewer.dart](lib/widgets/app_pdf_viewer.dart) on both mobile (`PDFView`) and desktop (`pdfx.PdfView`).
+  - Converted [export_screen.dart](lib/screens/export/export_screen.dart) to track the currently viewed page and added a **Rescan Page X of Y** (**Rescan Document** for single-page scans) button that launches `ScannerService` with `maxPages: 1`, swaps just that page in place, and keeps the viewer on the same page.
+  - Added unit tests in [pdf_page_service_test.dart](test/services/pdf_page_service_test.dart) and [library_provider_test.dart](test/providers/library_provider_test.dart).
+
 ## [1.0.14] - 2026-12-28
 
 ### Improved
-- Scanner feedback now distinguishes opening, saving captured pages, and adding to the library. Recovery dialogs show actionable language first and reveal technical diagnostics only on request; cancellation is quiet and only pre-capture scanner failures offer automatic filter fallback.
+- Scanner feedback distinguishes opening, saving captured pages, and adding to the library. Recovery dialogs show actionable language first and reveal technical diagnostics only on request; cancellation is quiet and only pre-capture scanner failures offer automatic filter fallback.
 - Export keeps recovery notices visible, labels PDF and image actions accurately, prevents overlapping taps during save/share/send/backup, and distinguishes cancellation, uncertain sharing, success, and safe retry. The direct-send PDF flow is disabled for JPEGs rather than naming them as PDFs.
 - Compact home layouts with large text use a scrollable empty state; scan progress is accessible and respects reduced motion.
 

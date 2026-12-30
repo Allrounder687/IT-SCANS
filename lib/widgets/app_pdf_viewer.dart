@@ -11,11 +11,15 @@ import '../core/theme.dart';
 class AppPdfViewer extends StatefulWidget {
   final String filePath;
   final bool isThumbnail;
+  final int initialPage;
+  final ValueChanged<int>? onPageChanged;
 
   const AppPdfViewer({
     super.key,
     required this.filePath,
     this.isThumbnail = false,
+    this.initialPage = 0,
+    this.onPageChanged,
   });
 
   @override
@@ -44,11 +48,13 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
   }
 
   void _initViewer() {
+    _currentPage = widget.initialPage + 1;
     if (widget.isThumbnail) {
       unawaited(_loadOrGenerateThumbnail());
     } else if (_isDesktop) {
       _pdfController = pdfx.PdfController(
         document: pdfx.PdfDocument.openFile(widget.filePath),
+        initialPage: widget.initialPage + 1,
       );
     }
   }
@@ -61,7 +67,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
       _pdfController?.dispose();
       _pdfController = null;
       _cachedThumbnailFile = null;
-      _currentPage = 1;
+      _currentPage = widget.initialPage + 1;
       _totalPages = 0;
       _viewerError = null;
       _initViewer();
@@ -207,6 +213,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
             onPageChanged: (page) {
               if (mounted) {
                 setState(() => _currentPage = page);
+                widget.onPageChanged?.call((page - 1).clamp(0, 9999));
               }
             },
             builders: pdfx.PdfViewBuilders<pdfx.DefaultBuilderOptions>(
@@ -270,7 +277,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
           autoSpacing: true,
           pageFling: true,
           pageSnap: true,
-          defaultPage: 0,
+          defaultPage: widget.initialPage,
           fitPolicy: FitPolicy.BOTH,
           backgroundColor: Colors.white,
           onRender: (pages) {
@@ -297,6 +304,7 @@ class _AppPdfViewerState extends State<AppPdfViewer> {
                 _currentPage = page + 1;
                 if (total != null) _totalPages = total;
               });
+              widget.onPageChanged?.call(page);
             }
           },
         ),

@@ -18,6 +18,7 @@ import '../../providers/inbox_provider.dart';
 import '../../providers/library_provider.dart';
 import '../../providers/monetization_provider.dart';
 import '../../services/ocr_service.dart';
+import '../../services/pdf_page_service.dart';
 import '../../services/scanner_service.dart';
 import '../../services/update_service.dart';
 import '../../widgets/beam_wipe_overlay.dart';
@@ -27,7 +28,6 @@ import '../../widgets/document_grid_card.dart';
 import '../../widgets/fanned_stack_layout.dart';
 import '../../widgets/pressable_scale.dart';
 import '../../widgets/scan_button.dart';
-import '../../widgets/scan_recovery_dialog.dart';
 import '../export/export_screen.dart';
 import '../inbox/inbox_screen.dart';
 import '../paywall/paywall_screen.dart';
@@ -35,11 +35,10 @@ import '../settings/settings_screen.dart';
 
 enum ViewMode { stack, list, grid }
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.scannerService, this.pickOriginalPhoto});
+enum _ScanRecoveryAction { retryWithoutFilters, importOriginalPhoto }
 
-  final ScannerService? scannerService;
-  final Future<XFile?> Function()? pickOriginalPhoto;
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -47,14 +46,14 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _isSelectionMode = false;
+  bool _isResyncing = false;
   final Set<String> _selectedDocs = {};
-  late final ScannerService _scannerService;
+  final _scannerService = ScannerService();
   final _ocrService = OcrService();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   bool _isSearchFocused = false;
   bool _isScanning = false;
-  String _scanBusyLabel = 'Opening scanner…';
   ViewMode _viewMode = ViewMode.stack;
   bool _isUiVisible = true;
   BannerAd? _bannerAd;
@@ -65,7 +64,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _scannerService = widget.scannerService ?? ScannerService();
     _searchFocusNode.addListener(_onSearchFocusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -80,6 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       unawaited(_runOcrSweep());
       if (Platform.isAndroid) {
+        unawaited(ScannerService.prewarm());
         unawaited(_checkUpdatesInBackground());
       }
     });
@@ -141,9 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            recovered.length == 1
-                ? 'Recovered 1 document and added it to your library.'
-                : 'Recovered ${recovered.length} documents and added them to your library.',
+            'Recovered ${recovered.length} scanned document(s)!',
             style: GoogleFonts.inter(color: Colors.black),
           ),
           backgroundColor: appAccent,
@@ -333,14 +330,9 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
 
-    setState(() {
-      _isScanning = true;
-      _scanBusyLabel = 'Opening scanner…';
-      _isUiVisible = true;
-    });
+    setState(() => _isScanning = true);
     var shouldRetryWithoutFilters = false;
     var shouldImportOriginalPhoto = false;
-    var addedToLibrary = false;
 
     try {
       final monetization = context.read<MonetizationProvider>();
@@ -359,17 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final auth = context.read<AuthProvider>();
 
       final outcome = await BiometricWrapper.runWithAuthBypass(
-        () => _scannerService.scanWithDetails(
-          preferredMode: modeOverride,
-          onProgress: (progress) {
-            if (!mounted) return;
-            setState(() {
-              _scanBusyLabel = progress == ScannerProgress.savingPages
-                  ? 'Saving captured pages…'
-                  : 'Opening scanner…';
-            });
-          },
-        ),
+        () => _scannerService.scanWithDetails(preferredMode: modeOverride),
       );
       if (outcome != null) {
         final doc = outcome.document;
@@ -383,11 +365,7 @@ class _HomeScreenState extends State<HomeScreen> {
           subfolder: selectedSubfolder,
         );
 
-        if (mounted) {
-          setState(() => _scanBusyLabel = 'Adding to library…');
-        }
         await library.addDocument(updatedDoc);
-        addedToLibrary = true;
         await monetization.incrementScanCount();
 
         if (auth.isSignedIn && auth.autoSync) {
@@ -419,6 +397,21 @@ class _HomeScreenState extends State<HomeScreen> {
         }
 
         if (mounted) {
+          if (outcome.fallbackNotice != null) {
+            final messenger = ScaffoldMessenger.of(context);
+            messenger.clearSnackBars();
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  outcome.fallbackNotice!,
+                  style: GoogleFonts.inter(color: Colors.black),
+                ),
+                backgroundColor: appAccent,
+                duration: const Duration(seconds: 4),
+              ),
+            );
+          }
+
           if (monetization.isAdSupported &&
               !monetization.isPremium &&
               (monetization.scanCount % 2 == 0) &&
@@ -430,10 +423,7 @@ class _HomeScreenState extends State<HomeScreen> {
           await Navigator.push(
             context,
             AppPageRoute(
-              builder: (context) => ExportScreen(
-                document: updatedDoc,
-                scanNotice: outcome.fallbackNotice,
-              ),
+              builder: (context) => ExportScreen(document: updatedDoc),
             ),
           );
         }
@@ -441,8 +431,9 @@ class _HomeScreenState extends State<HomeScreen> {
         unawaited(_analyzeAndUpdateDocument(updatedDoc, library));
       }
     } catch (e, st) {
-      final summary =
-          e is ScannerFailureException ? e.formattedSummary : e.toString();
+      final summary = e is ScannerFailureException
+          ? e.formattedSummary
+          : e.toString();
       await ScannerService.recordDiagnosticLog(
         'home_scan_failed',
         mode: modeOverride,
@@ -451,29 +442,21 @@ class _HomeScreenState extends State<HomeScreen> {
         details: e is ScannerFailureException ? e.diagnostics : null,
       );
       if (mounted) {
-        final feedback = addedToLibrary
-            ? const ScannerFailureFeedback(
-                title: 'Document saved',
-                message:
-                    'Your document is in the library, but the following step could not finish. Open it from the library to continue.',
-              )
-            : ScannerFailureFeedback.fromError(e);
-        final action = await showDialog<ScanRecoveryAction>(
-          context: context,
-          builder: (_) => ScanRecoveryDialog(
-            feedback: feedback,
-            diagnostic: summary,
-            canRetryWithoutFilters: modeOverride != ScannerMode.base,
-          ),
+        final action = await _showScanRecoveryDialog(
+          summary,
+          allowRetryWithoutFilters: modeOverride != ScannerMode.base,
         );
-        if (action == ScanRecoveryAction.retryWithoutFilters) {
+        if (action == _ScanRecoveryAction.retryWithoutFilters) {
           shouldRetryWithoutFilters = true;
-        } else if (action == ScanRecoveryAction.importOriginalPhoto) {
+        } else if (action == _ScanRecoveryAction.importOriginalPhoto) {
           shouldImportOriginalPhoto = true;
         }
       }
     } finally {
-      if (mounted) setState(() => _isScanning = false);
+      if (mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (mounted) setState(() => _isScanning = false);
+      }
     }
 
     if (!mounted) return;
@@ -484,23 +467,115 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<_ScanRecoveryAction?> _showScanRecoveryDialog(
+    String errorSummary, {
+    required bool allowRetryWithoutFilters,
+  }) {
+    return showDialog<_ScanRecoveryAction>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: appSurface,
+        title: Text(
+          'Scanner Error',
+          style: GoogleFonts.spaceGrotesk(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'The built-in scanner hit an error. You can skip filters or import the original photo directly to continue to export.',
+                style: GoogleFonts.inter(color: Colors.white, fontSize: 14),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: appBackground,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: appLine),
+                ),
+                child: SelectableText(
+                  errorSummary,
+                  style: GoogleFonts.jetBrainsMono(
+                    color: appTextMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: errorSummary));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Diagnostic copied to clipboard',
+                      style: GoogleFonts.inter(),
+                    ),
+                  ),
+                );
+              }
+            },
+            child: Text(
+              'Copy Error',
+              style: GoogleFonts.inter(color: appTextMuted),
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(context, _ScanRecoveryAction.importOriginalPhoto),
+            child: Text(
+              'Import Original',
+              style: GoogleFonts.inter(color: Colors.white),
+            ),
+          ),
+          if (allowRetryWithoutFilters)
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: appAccent,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () => Navigator.pop(
+                context,
+                _ScanRecoveryAction.retryWithoutFilters,
+              ),
+              child: Text(
+                'Retry No Filters',
+                style: GoogleFonts.inter(fontWeight: FontWeight.bold),
+              ),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(
+                'Close',
+                style: GoogleFonts.inter(color: appAccent),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _importOriginalPhotoToExport() async {
-    if (!mounted || _isScanning) return;
     final libraryProvider = context.read<LibraryProvider>();
-    setState(() {
-      _isScanning = true;
-      _scanBusyLabel = 'Choosing a photo…';
-    });
+    final pickedFile = await BiometricWrapper.runWithAuthBypass(
+      () => ImagePicker().pickImage(source: ImageSource.gallery),
+    );
+    if (pickedFile == null) return;
+
     try {
-      final pickedFile = await BiometricWrapper.runWithAuthBypass(
-        () =>
-            widget.pickOriginalPhoto?.call() ??
-            ImagePicker().pickImage(source: ImageSource.gallery),
-      );
-      if (pickedFile == null) return;
-      if (mounted) setState(() => _scanBusyLabel = 'Saving photo…');
-      final savedDoc =
-          await _persistPickedImage(pickedFile, libraryProvider, 0);
+      final savedDoc = await _persistPickedImage(pickedFile, libraryProvider, 0);
       if (mounted) {
         await Navigator.push(
           context,
@@ -518,15 +593,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Could not import the photo. Check photo access and available storage, then try again.',
-              style: GoogleFonts.inter(),
-            ),
+            content: Text('Error importing photo: $e', style: GoogleFonts.inter()),
           ),
         );
       }
-    } finally {
-      if (mounted) setState(() => _isScanning = false);
     }
   }
 
@@ -691,6 +761,106 @@ class _HomeScreenState extends State<HomeScreen> {
         duration: LibraryProvider.undoWindow,
       ),
     );
+  }
+
+  Future<void> _mergeSelectedDocuments() async {
+    if (_selectedDocs.length < 2) return;
+    final library = context.read<LibraryProvider>();
+    final docsToMerge = library.allDocuments
+        .where((d) => _selectedDocs.contains(d.id))
+        .toList();
+    if (docsToMerge.length < 2) return;
+
+    final config = await showDialog<({String name, List<ScanDocument> ordered, bool deleteOriginals})>(
+      context: context,
+      builder: (_) => _MergeDocumentsDialog(documents: docsToMerge),
+    );
+    if (config == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text(
+            'Merging ${config.ordered.length} scans...',
+            style: GoogleFonts.inter(color: Colors.white),
+          ),
+        ),
+      );
+
+    try {
+      final outDir = p.dirname(config.ordered.first.filePath);
+      final merged = await PdfPageService().mergeDocuments(
+        sourcePaths: config.ordered.map((d) => d.filePath).toList(),
+        outputDirectory: outDir,
+      );
+
+      final combinedText = config.ordered
+          .map((d) => (d.extractedText ?? '').trim())
+          .where((t) => t.isNotEmpty)
+          .join('\n\n');
+
+      final now = DateTime.now();
+      final newDoc = ScanDocument(
+        id: now.microsecondsSinceEpoch.toString(),
+        name: config.name,
+        pageCount: merged.pageCount,
+        filePath: merged.filePath,
+        createdAt: now,
+        category: config.ordered.first.category ?? 'Documents',
+        subfolder: config.ordered.first.subfolder,
+        extractedText: combinedText.isEmpty ? null : combinedText,
+      );
+
+      await library.addDocument(newDoc);
+      if (config.deleteOriginals) {
+        library.deleteMultipleDocuments(
+          config.ordered.map((d) => d.id).toSet(),
+        );
+      }
+
+      if (!mounted) return;
+      unawaited(HapticFeedback.mediumImpact());
+      setState(() {
+        _isSelectionMode = false;
+        _selectedDocs.clear();
+      });
+      messenger
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            backgroundColor: appAccent,
+            content: Text(
+              'Merged ${config.ordered.length} scans (${merged.pageCount} pages).',
+              style: GoogleFonts.inter(
+                color: Colors.black,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        );
+      await navigator.push(
+        AppPageRoute(builder: (_) => ExportScreen(document: newDoc)),
+      );
+    } catch (e) {
+      if (mounted) {
+        messenger
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              persist: false,
+              content: Text(
+                'Merge failed: $e',
+                style: GoogleFonts.inter(),
+              ),
+            ),
+          );
+      }
+    }
   }
 
   void _handleSingleDelete(ScanDocument doc) {
@@ -1225,6 +1395,109 @@ class _HomeScreenState extends State<HomeScreen> {
                     'Upload to ${library.selectedSubfolder ?? library.selectedCategory}',
               ),
             ],
+            Consumer<AuthProvider>(
+              builder: (context, auth, _) {
+                if (!auth.isSignedIn) return const SizedBox.shrink();
+                final editedDocs =
+                    library.allDocuments.where((d) => d.needsResync).toList();
+                if (editedDocs.isEmpty) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: _isResyncing
+                        ? null
+                        : () async {
+                            setState(() => _isResyncing = true);
+                            final messenger = ScaffoldMessenger.of(context);
+                            var updatedCount = 0;
+                            try {
+                              for (final d in editedDocs) {
+                                final driveId =
+                                    await auth.syncService.uploadDocument(d);
+                                if (driveId != null) {
+                                  await library.updateSyncStatus(
+                                    d.id,
+                                    true,
+                                    driveId: driveId,
+                                  );
+                                  updatedCount++;
+                                }
+                              }
+                            } finally {
+                              if (mounted) {
+                                setState(() => _isResyncing = false);
+                              }
+                            }
+                            if (!context.mounted) return;
+                            messenger
+                              ..clearSnackBars()
+                              ..showSnackBar(
+                                SnackBar(
+                                  persist: false,
+                                  backgroundColor: updatedCount > 0
+                                      ? appAccent
+                                      : Colors.redAccent,
+                                  content: Text(
+                                    updatedCount > 0
+                                        ? 'Re-synced $updatedCount edited scan${updatedCount == 1 ? '' : 's'} to Drive.'
+                                        : 'Couldn’t reach Google Drive to re-sync.',
+                                    style: GoogleFonts.inter(
+                                      color: updatedCount > 0
+                                          ? Colors.black
+                                          : Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              );
+                          },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: appAccent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: appAccent.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_isResyncing)
+                            const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: appAccent,
+                              ),
+                            )
+                          else
+                            const Icon(
+                              Icons.cloud_upload_rounded,
+                              color: appAccent,
+                              size: 14,
+                            ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${editedDocs.length}',
+                            style: monoMetaStyle(
+                              fontSize: 10.5,
+                              color: appAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
             IconButton(
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(
@@ -1459,14 +1732,7 @@ class _HomeScreenState extends State<HomeScreen> {
             return Center(
               child: Padding(
                 padding: EdgeInsets.only(bottom: listBottomPadding),
-                child: LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    child: _buildEmptyState(
-                      layout,
-                      showIllustration: constraints.maxHeight >= 210,
-                    ),
-                  ),
-                ),
+                child: _buildEmptyState(layout),
               ),
             );
           }
@@ -1605,21 +1871,19 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildEmptyState(AppLayout layout, {required bool showIllustration}) {
+  Widget _buildEmptyState(AppLayout layout) {
     final compact = layout.isCompactHeight;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (showIllustration) ...[
-          SizedBox(
-            width: compact ? 84 : 102,
-            height: compact ? 104 : 124,
-            child: CustomPaint(
-              painter: _ViewfinderEmptyPainter(),
-            ),
+        SizedBox(
+          width: compact ? 84 : 102,
+          height: compact ? 104 : 124,
+          child: CustomPaint(
+            painter: _ViewfinderEmptyPainter(),
           ),
-          SizedBox(height: compact ? 14 : 20),
-        ],
+        ),
+        SizedBox(height: compact ? 14 : 20),
         Text(
           'No documents yet',
           textAlign: TextAlign.center,
@@ -1702,9 +1966,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     children: [
                       AnimatedSlide(
                         duration: AppMotion.normal,
-                        offset: _isUiVisible || _isScanning
-                            ? Offset.zero
-                            : const Offset(0, 1.5),
+                        offset:
+                            _isUiVisible ? Offset.zero : const Offset(0, 1.5),
                         curve: AppMotion.enter,
                         child: Container(
                           decoration: BoxDecoration(
@@ -1727,7 +1990,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           child: ScanButton(
                             isBusy: _isScanning,
-                            busyLabel: _scanBusyLabel,
                             onPressed: _isScanning ? null : () => _startScan(),
                           ),
                         ),
@@ -1764,23 +2026,271 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         floatingActionButton: _isSelectionMode && _selectedDocs.isNotEmpty
-            ? FloatingActionButton.extended(
-                onPressed: _deleteSelectedDocuments,
-                backgroundColor: Colors.red,
-                icon: const Icon(Icons.delete, color: Colors.white),
-                label: Text(
-                  'Delete (${_selectedDocs.length})',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: GoogleFonts.spaceGrotesk(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
+            ? Container(
+                margin: const EdgeInsets.symmetric(horizontal: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: appSurfaceElevated,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: appLineStrong),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_selectedDocs.length >= 2) ...[
+                      ElevatedButton.icon(
+                        onPressed: _mergeSelectedDocuments,
+                        icon: const Icon(
+                          Icons.merge_rounded,
+                          color: Colors.black,
+                          size: 19,
+                        ),
+                        label: Text(
+                          'Merge (${_selectedDocs.length})',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: GoogleFonts.spaceGrotesk(
+                            color: Colors.black,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: appAccent,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    ElevatedButton.icon(
+                      onPressed: _deleteSelectedDocuments,
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: Colors.white,
+                        size: 19,
+                      ),
+                      label: Text(
+                        'Delete (${_selectedDocs.length})',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: GoogleFonts.spaceGrotesk(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red.shade700,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               )
             : null,
         floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       ),
+    );
+  }
+}
+
+class _MergeDocumentsDialog extends StatefulWidget {
+  const _MergeDocumentsDialog({required this.documents});
+
+  final List<ScanDocument> documents;
+
+  @override
+  State<_MergeDocumentsDialog> createState() => _MergeDocumentsDialogState();
+}
+
+class _MergeDocumentsDialogState extends State<_MergeDocumentsDialog> {
+  late final List<ScanDocument> _ordered;
+  late final TextEditingController _nameController;
+  bool _deleteOriginals = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ordered = List<ScanDocument>.from(widget.documents);
+    _nameController = TextEditingController(
+      text: 'Merged ${_ordered.first.name}',
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  void _swap(int i, int j) {
+    setState(() {
+      final tmp = _ordered[i];
+      _ordered[i] = _ordered[j];
+      _ordered[j] = tmp;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalPages = _ordered.fold<int>(0, (sum, d) => sum + d.pageCount);
+    return AlertDialog(
+      backgroundColor: appSurface,
+      title: Text(
+        'Merge ${_ordered.length} Scans',
+        style: GoogleFonts.spaceGrotesk(
+          color: Colors.white,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                style: GoogleFonts.inter(color: Colors.white),
+                decoration: InputDecoration(
+                  labelText: 'Merged document name',
+                  labelStyle: GoogleFonts.inter(color: appTextMuted),
+                  enabledBorder: const UnderlineInputBorder(
+                    borderSide: BorderSide(color: appLineStrong),
+                  ),
+                  focusedBorder: const UnderlineInputBorder(
+                    borderSide: BorderSide(color: appAccent),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'PAGE ORDER ($totalPages pages total)',
+                style: monoMetaStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              for (var i = 0; i < _ordered.length; i++)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: appBackground,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: appLine),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        '${i + 1}.',
+                        style: monoMetaStyle(
+                          fontSize: 12,
+                          color: appAccent,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _ordered[i].name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                color: Colors.white,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              '${_ordered[i].pageCount} pg',
+                              style: monoMetaStyle(fontSize: 10.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.arrow_upward_rounded, size: 17),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: i > 0 ? () => _swap(i, i - 1) : null,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.arrow_downward_rounded, size: 17),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: i < _ordered.length - 1
+                            ? () => _swap(i, i + 1)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                activeThumbColor: appAccent,
+                title: Text(
+                  'Delete originals after merge',
+                  style: GoogleFonts.inter(color: Colors.white, fontSize: 13),
+                ),
+                value: _deleteOriginals,
+                onChanged: (v) => setState(() => _deleteOriginals = v),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('Cancel', style: GoogleFonts.inter(color: appTextMuted)),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: appAccent,
+            foregroundColor: Colors.black,
+          ),
+          onPressed: () {
+            final cleanName = _nameController.text.trim();
+            Navigator.pop(
+              context,
+              (
+                name: cleanName.isEmpty
+                    ? 'Merged ${_ordered.first.name}'
+                    : cleanName,
+                ordered: _ordered,
+                deleteOriginals: _deleteOriginals,
+              ),
+            );
+          },
+          child: Text(
+            'Merge',
+            style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1797,11 +2307,7 @@ class _ViewfinderEmptyPainter extends CustomPainter {
     canvas.translate(w * 0.5, h * 0.5);
     canvas.rotate(-0.085);
     final backRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: const Offset(-4, 2),
-        width: w * 0.72,
-        height: h * 0.84,
-      ),
+      Rect.fromCenter(center: const Offset(-4, 2), width: w * 0.72, height: h * 0.84),
       const Radius.circular(8),
     );
     canvas.drawRRect(backRect, Paint()..color = appSurface);
@@ -1816,11 +2322,7 @@ class _ViewfinderEmptyPainter extends CustomPainter {
 
     // Front paper card.
     final cardRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(w * 0.5, h * 0.5),
-        width: w * 0.72,
-        height: h * 0.84,
-      ),
+      Rect.fromCenter(center: Offset(w * 0.5, h * 0.5), width: w * 0.72, height: h * 0.84),
       const Radius.circular(8),
     );
     canvas.drawRRect(cardRect, Paint()..color = appSurfaceElevated);
@@ -1838,26 +2340,10 @@ class _ViewfinderEmptyPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 3.0;
     final lx = w * 0.27;
-    canvas.drawLine(
-      Offset(lx, h * 0.31),
-      Offset(w * 0.62, h * 0.31),
-      linePaint,
-    );
-    canvas.drawLine(
-      Offset(lx, h * 0.43),
-      Offset(w * 0.73, h * 0.43),
-      linePaint,
-    );
-    canvas.drawLine(
-      Offset(lx, h * 0.54),
-      Offset(w * 0.68, h * 0.54),
-      linePaint,
-    );
-    canvas.drawLine(
-      Offset(lx, h * 0.65),
-      Offset(w * 0.55, h * 0.65),
-      linePaint,
-    );
+    canvas.drawLine(Offset(lx, h * 0.31), Offset(w * 0.62, h * 0.31), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.43), Offset(w * 0.73, h * 0.43), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.54), Offset(w * 0.68, h * 0.54), linePaint);
+    canvas.drawLine(Offset(lx, h * 0.65), Offset(w * 0.55, h * 0.65), linePaint);
 
     // Signature thin amber scanner corner brackets.
     final cornerPaint = Paint()

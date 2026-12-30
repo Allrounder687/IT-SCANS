@@ -191,7 +191,9 @@ void main() {
   late Directory saveDir;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      ScannerService.preferredModePrefsKey: ScannerMode.full.key,
+    });
     tempRoot = await Directory.systemTemp.createTemp('scanner_service_test_');
     cacheDir = Directory(p.join(tempRoot.path, 'cache'))..createSync();
     saveDir = Directory(p.join(tempRoot.path, 'permanent'))..createSync();
@@ -201,6 +203,12 @@ void main() {
     if (await tempRoot.exists()) {
       await tempRoot.delete(recursive: true);
     }
+  });
+
+  test('defaults to Fast mode (baseWithFilter) when no preference is stored',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    expect(await ScannerService.getPreferredMode(), ScannerMode.baseWithFilter);
   });
 
   test('passes high page limit (>= 100) instead of plugin default 4', () async {
@@ -440,7 +448,7 @@ void main() {
       ScannerProgress.openingScanner,
       ScannerProgress.savingPages,
     ]);
-    expect(outcome.fallbackNotice, contains('Basic Filters'));
+    expect(outcome.fallbackNotice, contains('Fast'));
     expect(outcome.fallbackNotice, contains('all 2 original pages'));
     expect(outcome.fallbackNotice, isNot(contains('internal diagnostic')));
     expect(outcome.document.pageCount, 2);

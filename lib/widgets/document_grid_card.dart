@@ -376,10 +376,35 @@ class _DocumentGridCardState extends State<DocumentGridCard> {
                           ),
                         ),
                         if (document.isSynced)
-                          const Icon(
-                            Icons.cloud_done_rounded,
-                            color: appAccent,
-                            size: 14,
+                          const Tooltip(
+                            message: 'Backed up to Drive',
+                            child: Icon(
+                              Icons.cloud_done_rounded,
+                              color: appAccent,
+                              size: 14,
+                            ),
+                          )
+                        else if (document.needsResync)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: appAccent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: appAccent.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              'Edited',
+                              style: monoMetaStyle(
+                                fontSize: 9,
+                                color: appAccent,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                       ],
                     ),

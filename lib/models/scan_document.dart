@@ -23,6 +23,10 @@ class ScanDocument {
   final String? subfolder;
   final String? extractedText;
 
+  /// True when a previously backed-up document was edited locally and needs
+  /// re-uploading to Google Drive so the cloud copy matches.
+  bool get needsResync => !isSynced && (driveId?.isNotEmpty ?? false);
+
   factory ScanDocument.fromMap(Map<String, dynamic> map) {
     return ScanDocument(
       id: map['id'] as String,

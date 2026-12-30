@@ -254,12 +254,31 @@ class CloudSyncService {
 
       final file = File(doc.filePath);
       if (!await file.exists()) return null;
+      final media = drive.Media(file.openRead(), await file.length());
+
+      // Update the existing remote file in place when re-syncing an edited scan
+      // so Google Drive never accumulates duplicate copies.
+      if (doc.driveId != null && doc.driveId!.isNotEmpty) {
+        try {
+          final updatedMeta = drive.File()..name = '${doc.name}.pdf';
+          final updated = await driveApi.files.update(
+            updatedMeta,
+            doc.driveId!,
+            uploadMedia: media,
+          );
+          return updated.id ?? doc.driveId;
+        } on drive.DetailedApiRequestError catch (e) {
+          if (e.status != 404) rethrow;
+          // Remote file was removed externally; fall through to create a fresh copy.
+        }
+      }
+
       final driveFile = drive.File()
         ..name = '${doc.name}.pdf'
         ..parents = [folderId];
-      final media = drive.Media(file.openRead(), await file.length());
+      final freshMedia = drive.Media(file.openRead(), await file.length());
       final createdFile =
-          await driveApi.files.create(driveFile, uploadMedia: media);
+          await driveApi.files.create(driveFile, uploadMedia: freshMedia);
       return createdFile.id;
     } catch (e) {
       debugPrint('Upload failed: $e');

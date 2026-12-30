@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:itscans/models/category_model.dart';
 import 'package:itscans/models/scan_document.dart';
@@ -210,5 +211,54 @@ void main() {
 
     provider.undoDelete('older');
     expect(provider.documents.map((d) => d.id).toList(), ['newer', 'older']);
+  });
+
+  test(
+      'replaceDocumentFile updates path and pageCount, resets isSynced, and removes old file',
+      () async {
+    final tempDir =
+        await Directory.systemTemp.createTemp('library_replace_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final oldFile = File('${tempDir.path}/old.pdf')..writeAsBytesSync([1, 2]);
+    final newFile = File('${tempDir.path}/new.pdf')..writeAsBytesSync([3, 4]);
+
+    final storage = _FakeStorageService();
+    final provider = LibraryProvider(storage);
+    await provider.ready;
+
+    final doc = ScanDocument(
+      id: 'stack-1',
+      name: 'Contract',
+      pageCount: 5,
+      filePath: oldFile.path,
+      createdAt: DateTime(2026, 8, 20),
+      isSynced: true,
+      driveId: 'drive-1',
+      category: 'Documents',
+      subfolder: 'Legal',
+    );
+    await provider.addDocument(doc);
+
+    await provider.replaceDocumentFile(
+      'stack-1',
+      newFilePath: newFile.path,
+      newPageCount: 5,
+    );
+
+    final updated = provider.findById('stack-1');
+    expect(updated, isNotNull);
+    expect(updated!.filePath, newFile.path);
+    expect(updated.pageCount, 5);
+    expect(updated.isSynced, isFalse);
+    expect(updated.driveId, 'drive-1');
+    expect(updated.name, 'Contract');
+    expect(updated.subfolder, 'Legal');
+    expect(await oldFile.exists(), isFalse);
+    expect(await newFile.exists(), isTrue);
   });
 }

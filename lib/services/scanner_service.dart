@@ -15,13 +15,13 @@ import '../models/scan_document.dart';
 /// Controls which ML Kit Document Scanner feature tier is requested on Android.
 enum ScannerMode {
   /// Full ML Kit pipeline: crop, rotate, filters, shadow & stain removal.
-  full('full', 'Full'),
+  full('full', 'Clean'),
 
-  /// Basic filters (auto/color/grayscale/B&W) without heavy shadow/stain ML cleanup.
-  baseWithFilter('baseWithFilter', 'Basic Filters'),
+  /// Fast filters (auto/color/grayscale/B&W) without heavy shadow/stain ML cleanup.
+  baseWithFilter('baseWithFilter', 'Fast'),
 
   /// Original image only (crop/rotate/reorder — zero image filter processing).
-  base('base', 'Original Only');
+  base('base', 'Raw');
 
   const ScannerMode(this.key, this.label);
 
@@ -32,7 +32,7 @@ enum ScannerMode {
     for (final mode in ScannerMode.values) {
       if (mode.key == key) return mode;
     }
-    return ScannerMode.full;
+    return ScannerMode.baseWithFilter;
   }
 
   /// Ordered fallback chain starting from this mode down to [ScannerMode.base].
@@ -362,10 +362,32 @@ class ScannerService {
     return ScannerMode.fromKey(prefs.getString(preferredModePrefsKey));
   }
 
-  /// Persists the user's scanner mode preference.
+  /// Persists the user's scanner mode preference and prewarms it on Android.
   static Future<void> setPreferredMode(ScannerMode mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(preferredModePrefsKey, mode.key);
+    await prewarm(mode: mode);
+  }
+
+  /// Warms up the native Android ML Kit scanner client in the background so
+  /// tapping Scan opens instantly without waiting on ModuleInstall IPC checks.
+  static Future<void> prewarm({
+    ScannerMode? mode,
+    int maxPages = defaultMaxPages,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final targetMode = mode ?? await getPreferredMode();
+      await _platformChannel.invokeMethod<void>(
+        'prewarmScanner',
+        {
+          'scannerMode': targetMode.key,
+          'maxPages': maxPages,
+        },
+      );
+    } catch (_) {
+      // Best-effort warmup only.
+    }
   }
 
   /// Returns recent structured scanner error logs (newest first).
